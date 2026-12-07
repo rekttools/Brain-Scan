@@ -279,22 +279,23 @@ public static class Tests
     public static void Inf_IsBad() { var r = ScanBytes("inf.gguf", Fixtures.Inf().Build()); Eq(Verdict.Bad, r.Verdict, "v"); Has(r, "nan-inf"); }
     public static void Q8ScaleNaN_IsBad() { var r = ScanBytes("q8nan.gguf", Fixtures.Q8ScaleNaN().Build()); Eq(Verdict.Bad, r.Verdict, "v"); Has(r, "nan-inf"); }
 
-    public static void Extreme1500x_IsWarning()
+    public static void Extreme6000x_IsWarning()
     {
-        var r = ScanBytes("x1500.gguf", Fixtures.ExtremeWarn().Build());
+        var r = ScanBytes("x6000.gguf", Fixtures.ExtremeWarn().Build());
         Eq(Verdict.Warning, r.Verdict, "v: " + string.Join(" | ", r.Findings));
         Has(r, "outlier", Severity.Warning);
         var t = r.Tensors.Single(t => t.Name == "blk.0.attn_v.weight");
-        True(t.OutlierRatio > 1000 && t.OutlierRatio < 2500, "ratio " + t.OutlierRatio);
+        True(t.OutlierRatio > 5000 && t.OutlierRatio < 9000, "ratio " + t.OutlierRatio);
+        True(t.MaxAbs >= 1.0, "abs floor met: " + t.MaxAbs);
     }
 
     public static void Extreme1e6x_IsBad() { var r = ScanBytes("x1e6.gguf", Fixtures.ExtremeBad().Build()); Eq(Verdict.Bad, r.Verdict, "v"); Has(r, "outlier", Severity.Bad); }
 
     public static void Thresholds_AreConfigurable()
     {
-        var r = ScanBytes("x1500b.gguf", Fixtures.ExtremeWarn().Build(), new ScanOptions { WarnRatio = 5000, BadRatio = 10000 });
+        var r = ScanBytes("x6000b.gguf", Fixtures.ExtremeWarn().Build(), new ScanOptions { WarnRatio = 20000, BadRatio = 100000 });
         Eq(Verdict.Good, r.Verdict, "raised threshold");
-        r = ScanBytes("x1500c.gguf", Fixtures.ExtremeWarn().Build(), new ScanOptions { WarnRatio = 100, BadRatio = 1000 });
+        r = ScanBytes("x6000c.gguf", Fixtures.ExtremeWarn().Build(), new ScanOptions { WarnRatio = 100, BadRatio = 1000 });
         Eq(Verdict.Bad, r.Verdict, "lowered threshold");
     }
 
@@ -305,6 +306,69 @@ public static class Tests
         w.Add("blk.0.ffn_norm.weight", GgmlTypes.F32, new ulong[] { 8192 }, GgufWriter.F32(norm));
         var r = ScanBytes("norm.gguf", w.Build());
         HasNot(r, "outlier");
+    }
+
+    public static void PositionEmbedding_IsSkippedEvenAtHugeRatio()
+    {
+        var r = ScanBytes("pos.gguf", Fixtures.PositionEmbeddingTinyMedian().Build());
+        Eq(Verdict.Good, r.Verdict, "v: " + string.Join(" | ", r.Findings));
+        HasNot(r, "outlier");
+        var t = r.Tensors.Single(t => t.Name == "v.position_embd.weight");
+        True(t.OutlierRatio > 100_000, "ratio still huge: " + t.OutlierRatio);
+        True(t.MaxAbs < 1.0, "abs under floor: " + t.MaxAbs);
+    }
+
+    public static void Outlier_RequiresAbsoluteFloor()
+    {
+        // Same 6000x spike, but scaled so maxAbs is 0.06 (< 1.0). Must stay Good under the default floor.
+        var w = Fixtures.Good();
+        var v = GgufWriter.Weights(Fixtures.Rows * Fixtures.Cols, 9, 0.00001f);
+        v[500] = 0.06f; // ~6000x median ~1e-5
+        w.Add("blk.0.attn_v.weight", GgmlTypes.F32, new ulong[] { Fixtures.Cols, Fixtures.Rows }, GgufWriter.F32(v));
+        var r = ScanBytes("tinymax.gguf", w.Build());
+        HasNot(r, "outlier");
+        r = ScanBytes("tinymax-forced.gguf", w.Build(), new ScanOptions { OutlierMinAbs = 0.01 });
+        Has(r, "outlier", Severity.Warning);
+    }
+
+    public static void MoeExpertZeros_AreInfoInQuickMode()
+    {
+        var r = ScanBytes("moe.gguf", Fixtures.MoeExpertZeros().Build());
+        Eq(Verdict.Good, r.Verdict, "v: " + string.Join(" | ", r.Findings));
+        Has(r, "zero-blocks-moe", Severity.Info);
+        HasNot(r, "zero-blocks");
+        var full = ScanBytes("moe-full.gguf", Fixtures.MoeExpertZeros().Build(), new ScanOptions { Mode = ScanMode.Full });
+        Has(full, "zero-blocks", Severity.Warning);
+    }
+
+    public static void Label_Q3_And_IQ3_AreSameFamily()
+    {
+        var r = ScanBytes("q3iq3.gguf", Fixtures.LabelQ3ButIq3().Build());
+        HasNot(r, "label-actual");
+        Eq(Verdict.Good, r.Verdict, "v: " + string.Join(" | ", r.Findings));
+        True(Labels.SameFamily("Q3_K_S", "IQ3_XXS"), "family helper");
+        True(Labels.SameFamily("Q2_K", "IQ2_XS"), "2bit family");
+        True(!Labels.SameFamily("Q4_K_M", "IQ3_S"), "4 vs 3");
+    }
+
+    public static void Nvfp4_IsLayoutOnlyNotUnknown()
+    {
+        var r = ScanBytes("nvfp4.gguf", Fixtures.Nvfp4Layout().Build());
+        Eq(Verdict.Good, r.Verdict, "v: " + string.Join(" | ", r.Findings));
+        HasNot(r, "unknown-type");
+        Has(r, "coverage-layout", Severity.Info);
+        Eq("NVFP4", GgmlTypes.NameOf(GgmlTypes.NVFP4), "name");
+        Eq(64, GgmlTypes.Get(GgmlTypes.NVFP4)!.BlockSize, "block");
+        Eq(36, GgmlTypes.Get(GgmlTypes.NVFP4)!.TypeSize, "type size");
+    }
+
+    public static void Overlap_BytesReadCountsOnce()
+    {
+        var bytes = Fixtures.Overlap().Build();
+        var r = ScanBytes("ovl-bytes.gguf", bytes);
+        Has(r, "overlap", Severity.Bad);
+        True(r.BytesRead <= bytes.Length, $"bytes_read {r.BytesRead} > file {bytes.Length}");
+        True(r.BytesRead > 0, "read something");
     }
 
     public static void ZeroBlocks_IsWarning() { var r = ScanBytes("zb.gguf", Fixtures.ZeroBlocks().Build()); Eq(Verdict.Warning, r.Verdict, "v: " + string.Join(" | ", r.Findings)); Has(r, "zero-blocks", Severity.Warning); }

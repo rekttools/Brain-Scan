@@ -5,7 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <RootNamespace>BrainScan.Core</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 </Project>

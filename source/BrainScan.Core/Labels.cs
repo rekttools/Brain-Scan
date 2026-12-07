@@ -51,4 +51,19 @@ public static class Labels
     }
 
     public static int[]? PrimaryTypes(string label) => Primary.TryGetValue(label, out var t) ? t : null;
+
+    /// <summary>
+    /// Quant family used when comparing a label with what is inside: "Q3_K" and "IQ3_XXS" are both the
+    /// 3-bit family and "Q2_K" and "IQ2_XS" both the 2-bit family. Other labels are their own family.
+    /// Uploaders and Ollama often label an IQ3 mix as Q3_K_S, so these are treated as a match.
+    /// </summary>
+    public static string Family(string typeOrLabel)
+    {
+        var s = typeOrLabel.ToUpperInvariant();
+        if (s.StartsWith("IQ2_") || s.StartsWith("Q2_K")) return "2BIT";
+        if (s.StartsWith("IQ3_") || s.StartsWith("Q3_K")) return "3BIT";
+        return s;
+    }
+
+    public static bool SameFamily(string a, string b) => Family(a) == Family(b);
 }

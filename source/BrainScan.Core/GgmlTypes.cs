@@ -20,7 +20,7 @@ public static class GgmlTypes
     public const int F32 = 0, F16 = 1, Q4_0 = 2, Q4_1 = 3, Q5_0 = 6, Q5_1 = 7, Q8_0 = 8, Q8_1 = 9,
         Q2_K = 10, Q3_K = 11, Q4_K = 12, Q5_K = 13, Q6_K = 14, Q8_K = 15,
         IQ2_XXS = 16, IQ2_XS = 17, IQ3_XXS = 18, IQ1_S = 19, IQ4_NL = 20, IQ3_S = 21, IQ2_S = 22, IQ4_XS = 23,
-        I8 = 24, I16 = 25, I32 = 26, I64 = 27, F64 = 28, IQ1_M = 29, BF16 = 30, TQ1_0 = 34, TQ2_0 = 35, MXFP4 = 39;
+        I8 = 24, I16 = 25, I32 = 26, I64 = 27, F64 = 28, IQ1_M = 29, BF16 = 30, TQ1_0 = 34, TQ2_0 = 35, MXFP4 = 39, NVFP4 = 40, Q1_0 = 41, Q2_0 = 42, F8_E4M3 = 43;
 
     private static readonly Dictionary<int, GgmlTypeInfo> Table = new()
     {
@@ -56,6 +56,13 @@ public static class GgmlTypes
         [TQ1_0] = new(TQ1_0, "TQ1_0", 256, 54, CheckDepth.ScalesOnly, 52),
         [TQ2_0] = new(TQ2_0, "TQ2_0", 256, 66, CheckDepth.ScalesOnly, 64),
         [MXFP4] = new(MXFP4, "MXFP4", 32, 17, CheckDepth.NotChecked),
+        // NVFP4: upstream ggml.h GGML_TYPE_NVFP4 = 40, QK_NVFP4 = 64, block = 4 UE4M3 scales + 32 bytes of E2M1 = 36.
+        [NVFP4] = new(NVFP4, "NVFP4", 64, 36, CheckDepth.NotChecked),
+        // Q1_0 (QK1_0 = 128, fp16 scale + 16 bytes), Q2_0 (QK2_0 = 64, fp16 scale + 16 bytes) and F8_E4M3 (1 byte) are
+        // also in upstream ggml.h / ggml-common.h. Newer than this tool's decoders: sized and laid out, values not checked.
+        [Q1_0] = new(Q1_0, "Q1_0", 128, 18, CheckDepth.NotChecked),
+        [Q2_0] = new(Q2_0, "Q2_0", 64, 18, CheckDepth.NotChecked),
+        [F8_E4M3] = new(F8_E4M3, "F8_E4M3", 1, 1, CheckDepth.NotChecked),
     };
 
     public static GgmlTypeInfo? Get(int id) => Table.TryGetValue(id, out var t) ? t : null;

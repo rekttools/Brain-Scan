@@ -43,7 +43,7 @@ public static class Fixtures
     public static GgufWriter Inf() => WithF32(v => { v[77] = float.PositiveInfinity; return v; });
 
     /// <summary>One weight ~1,500x the median (median |w| of N(0,0.02) is ~0.0135).</summary>
-    public static GgufWriter ExtremeWarn() => WithF32(v => { v[500] = 0.0135f * 1500; return v; });
+    public static GgufWriter ExtremeWarn() => WithF32(v => { v[500] = 0.0135f * 6000; return v; });
     public static GgufWriter ExtremeBad() => WithF32(v => { v[500] = 0.0135f * 1_000_000; return v; });
 
     /// <summary>60% of the blocks in one tensor are zero.</summary>
@@ -116,6 +116,53 @@ public static class Fixtures
         return w;
     }
 
+    /// <summary>Vision-style position embedding: max ~0.3, median ~2e-6 (~150k x). Must stay GOOD under the abs-floor rule.</summary>
+    public static GgufWriter PositionEmbeddingTinyMedian()
+    {
+        var w = Base("F32", 0);
+        int n = 64 * 256; // 16384
+        var v = new float[n];
+        for (int i = 0; i < n; i++) v[i] = 2e-6f;
+        v[0] = 0.3066f;
+        w.Add("v.position_embd.weight", GgmlTypes.F32, new ulong[] { 256, 64 }, GgufWriter.F32(v));
+        return w;
+    }
+
+    /// <summary>3-D MoE expert tensor with 60% zero blocks; quick mode should emit info, not a warning.</summary>
+    public static GgufWriter MoeExpertZeros()
+    {
+        var w = Base("F32", 0);
+        int experts = 8, rows = 64, cols = 256;
+        var v = GgufWriter.Weights(experts * rows * cols, 21);
+        Array.Clear(v, 0, (int)(v.Length * 0.6));
+        w.Add("blk.0.ffn_gate_exps.weight", GgmlTypes.F32, new ulong[] { (ulong)cols, (ulong)rows, (ulong)experts }, GgufWriter.F32(v));
+        return w;
+    }
+
+    /// <summary>Metadata says Q3_K_S but weights are IQ3_XXS; same 3-bit family, so no label-actual warning.</summary>
+    public static GgufWriter LabelQ3ButIq3()
+    {
+        var w = Base("IQ3_XXS", 11); // file_type 11 = Q3_K_S
+        int n = Rows * Cols; // 16384, divisible by 256
+        int nb = n / 256;
+        var data = new byte[nb * 98];
+        var rng = new Random(9); rng.NextBytes(data);
+        for (int b = 0; b < nb; b++) GgufWriter.PutHalf(data, b * 98, 0.01f + 0.0001f * b);
+        w.Add("blk.0.attn_q.weight", GgmlTypes.IQ3_XXS, M, data);
+        return w;
+    }
+
+    /// <summary>NVFP4 layout-only tensor (type id 40) with a healthy size.</summary>
+    public static GgufWriter Nvfp4Layout()
+    {
+        var w = Base("NVFP4", 39);
+        int n = 64 * 64; // divisible by 64
+        var data = new byte[(n / 64) * 36];
+        new Random(11).NextBytes(data);
+        w.Add("blk.0.ssm_in.weight", GgmlTypes.NVFP4, new ulong[] { 64, 64 }, data);
+        return w;
+    }
+
     public static GgufWriter Overlap()
     {
         var w = Base();
@@ -146,7 +193,11 @@ public static class Fixtures
         yield return ("bad-nan-f32.gguf", NaN().Build());
         yield return ("bad-inf-f32.gguf", Inf().Build());
         yield return ("bad-nan-scale-q8_0.gguf", Q8ScaleNaN().Build());
-        yield return ("warn-extreme-1500x.gguf", ExtremeWarn().Build());
+        yield return ("warn-extreme-6000x.gguf", ExtremeWarn().Build());
+        yield return ("good-position-embd-tiny-median.gguf", PositionEmbeddingTinyMedian().Build());
+        yield return ("info-moe-zero-exps.gguf", MoeExpertZeros().Build());
+        yield return ("good-label-Q3_K_S-but-iq3.gguf", LabelQ3ButIq3().Build());
+        yield return ("good-layout-nvfp4.gguf", Nvfp4Layout().Build());
         yield return ("bad-extreme-1e6x.gguf", ExtremeBad().Build());
         yield return ("warn-zero-blocks.gguf", ZeroBlocks().Build());
         yield return ("bad-zero-tensors.gguf", ZeroTensors().Build());

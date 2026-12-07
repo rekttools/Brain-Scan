@@ -61,7 +61,8 @@ brainscan [options] <file-or-folder> [more files or folders]
 | `--full` | Read and check every byte. |
 | `-r`, `--recursive` | Also scan sub-folders. Folders are **not** recursive by default. |
 | `--no-split` | Scan one part of a split model on its own instead of the whole set. |
-| `--warn-ratio N` | Outlier ratio that raises a Warning (default 1000). |
+| `--warn-ratio N` | Outlier ratio that raises a Warning (default 5000). |
+| `--outlier-min-abs X` | The largest absolute value must also reach X before an outlier is reported (default 1.0). |
 | `--bad-ratio N` | Outlier ratio that makes a file Bad (default 100000). |
 | `--threads N` | Parallel tensor readers (default: half the CPU cores). |
 | `--sha256` | Also compute each file's SHA-256. Files named `sha256-<hash>` (Ollama blobs) are checked against their name. |
@@ -105,7 +106,7 @@ Progress and status lines go to stderr; results go to stdout, so `--json` output
 
 ```json
 {
-  "tool": "brainscan 0.1.0",
+  "tool": "brainscan 0.1.1",
   "overall": "BAD",
   "models": [
     {
@@ -147,14 +148,14 @@ Finding `code` values are stable and meant for scripts.
 | Last part of the file is all zeros (>= 32 MB bad, >= 4 MB warning) | `zero-tail` | BAD / WARNING | A pre-sized file whose download never finished. |
 | NaN or infinite weights | `nan-inf` | BAD | Garbage output or crashes. |
 | NaN or infinite block scale | `bad-scale` | BAD | Breaks every weight in that block. |
-| Outlier: largest weight / median weight >= 1000 (warn) or >= 100000 (bad) | `outlier` | WARNING / BAD | A weight hundreds or thousands of times larger than normal is a classic sign of a flipped bit or damaged block. |
+| Outlier: largest weight / median weight >= 5000 (warn) or >= 100000 (bad), **and** the largest absolute value >= 1.0. Position-embedding tensors (`*position_embd*`) are never flagged. | `outlier` | WARNING / BAD | A weight hundreds or thousands of times larger than normal is a classic sign of a flipped bit or damaged block. |
 | A tensor is entirely zero | `zero-tensor` | WARNING | Real weights are almost never all zero. |
 | Three or more tensors entirely zero | `zero-tensors` | BAD | Large parts of the model are missing. |
-| >= 50% of a tensor's blocks are zero (embeddings excepted) | `zero-blocks` | WARNING | Part of the file was probably never written. |
+| >= 50% of a tensor's blocks are zero (embeddings excepted) | `zero-blocks` | WARNING | Part of the file was probably never written. In quick mode, MoE expert tensors (`*_exps`, 3-D or more) report this as info `zero-blocks-moe` instead; `--full` still warns. |
 | Split set: a part is missing | `split-missing` | BAD | The model cannot load. |
 | Split set: part number, part count or total tensor count disagree with the metadata | `split-order`, `split-count`, `split-tensors` | BAD | Parts come from different downloads. |
 | File-name quant label disagrees with `general.file_type` | `label-mismatch` | WARNING | Renamed or mislabeled file. |
-| Label says one quant but < 10% of the weight data uses it | `label-actual` | WARNING | What is inside is not what the label says. |
+| Label says one quant but < 10% of the weight data uses it (Q2/IQ2 and Q3/IQ3 count as one family) | `label-actual` | WARNING | What is inside is not what the label says. |
 | SHA-256 does not match the expected hash or Ollama blob name | `sha256-mismatch` | BAD | Not the file it should be. |
 | Manifest / compare: tensor data differs | `manifest-changed`, `compare-changed` | BAD | Names exactly which tensors changed. |
 
@@ -165,6 +166,9 @@ the weights and compares the largest absolute value with the median absolute val
 size" that a few bad values cannot drag around). 1-D tensors such as norms and biases skip this test,
 because their values legitimately differ a lot; they still get every NaN/Inf and structural check.
 For types where only block scales are checked, the same test runs on the block scales.
+Position-embedding tensors are skipped, and an outlier also needs a largest absolute value of at least 1.0
+(`--outlier-min-abs`). Some tensors, such as vision position embeddings, have a typical size near zero, so a
+normal value of 0.3 can look like 150,000x; the absolute floor keeps those from being called damaged.
 
 **Verdict rule.** BAD if any finding is BAD, otherwise WARNING if any finding is WARNING, otherwise GOOD.
 
@@ -179,7 +183,7 @@ use `--full` when it matters.
 |---|---|
 | Every value decoded and checked | F32, F16, BF16, F64, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS |
 | Block scales checked (NaN/Inf, outliers, zero blocks) | IQ1_S, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, Q8_1, TQ1_0, TQ2_0 |
-| Layout and size only | IQ1_M, MXFP4, Q8_K, I8, I16, I32, I64 |
+| Layout and size only | IQ1_M, MXFP4, NVFP4 (type 40), Q1_0 (41), Q2_0 (42), F8_E4M3 (43), Q8_K, I8, I16, I32, I64 |
 
 Every report says how many tensors were checked at each depth. Types the tool cannot check are
 reported as "not checked", never guessed. Every decoder is tested bit-for-bit against output from the
@@ -207,7 +211,7 @@ dotnet run --project source/BrainScan.Cli -- --help
 Release binaries (self-contained, single file, trimmed) for both systems plus `SHA256SUMS.txt`:
 
 ```sh
-sh installer/publish.sh 0.1.0                                   # Linux/macOS shell
+sh installer/publish.sh 0.1.1                                   # Linux/macOS shell
 powershell -ExecutionPolicy Bypass -File installer/publish.ps1  # Windows
 ```
 

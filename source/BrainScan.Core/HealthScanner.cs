@@ -196,17 +196,19 @@ public static class HealthScanner
         // ---- Tensor data ----
         int done = 0;
         long bytesRead = 0;
+        var ranges = new ReadRanges();
         using (var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess))
         {
             var po = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, o.MaxParallelism), CancellationToken = ct };
             Parallel.ForEach(scanList, po, item =>
             {
-                ScanTensor(h, item.Start, item.T, item.R, o, mode, ct, n => Interlocked.Add(ref bytesRead, n));
+                ScanTensor(h, item.Start, item.T, item.R, o, mode, ct, n => Interlocked.Add(ref bytesRead, n), ranges);
                 int d = Interlocked.Increment(ref done);
                 progress?.Report(new ScanProgress(name, d, scanList.Count, Interlocked.Read(ref bytesRead), "tensors"));
             });
         }
-        report.BytesRead += bytesRead;
+        // Overlapping tensors (a damaged header) read the same bytes twice; count each file byte once.
+        report.BytesRead += ranges.UnionLength();
 
         if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, ct);
         return g;
@@ -263,7 +265,7 @@ public static class HealthScanner
         return got;
     }
 
-    private static void ScanTensor(SafeFileHandle h, long absStart, GgufTensorInfo ti, TensorReport tr, ScanOptions o, ScanMode mode, CancellationToken ct, Action<long> addBytes)
+    private static void ScanTensor(SafeFileHandle h, long absStart, GgufTensorInfo ti, TensorReport tr, ScanOptions o, ScanMode mode, CancellationToken ct, Action<long> addBytes, ReadRanges ranges)
     {
         var t = ti.Type!;
         long size = ti.ByteSize!.Value;
@@ -320,6 +322,7 @@ public static class HealthScanner
                 var span = buf.AsSpan(0, want);
                 int got = ReadExact(h, span, absStart + off + done);
                 addBytes(got);
+                ranges.Add(absStart + off + done, got);
                 tr.BytesRead += got;
                 if (got < want) { tr.Missing = true; return; }
                 ih?.AppendData(span);
@@ -397,6 +400,13 @@ public static class HealthScanner
         return copy[firstNonZero + (copy.Length - firstNonZero) / 2];
     }
 
+    /// <summary>Position embeddings legitimately hold many near-zero values; the outlier test skips them.</summary>
+    internal static bool IsPositionEmbedding(string name) => name.Contains("position_embd", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>MoE expert tensors: names like blk.N.ffn_gate_exps.weight with 3 or more dimensions.</summary>
+    internal static bool IsMoeExpertTensor(string name, ulong[] dims) =>
+        name.Contains("_exps", StringComparison.OrdinalIgnoreCase) && dims.Length >= 3 && dims.Count(d => d > 1) >= 3;
+
     private static bool IsEmbeddingLike(string name) =>
         name.Contains("token_embd", StringComparison.Ordinal) || name.StartsWith("output", StringComparison.Ordinal) ||
         name.Contains("embed", StringComparison.OrdinalIgnoreCase) || name.Contains("lm_head", StringComparison.Ordinal);
@@ -422,13 +432,13 @@ public static class HealthScanner
 
             ulong elems = 1; int bigDims = 0;
             foreach (var d in t.Dims) { elems *= Math.Max(1UL, d); if (d > 1) bigDims++; }
-            bool eligible = bigDims >= 2 && (long)elems >= o.MinElementsForOutlier;
+            bool eligible = bigDims >= 2 && (long)elems >= o.MinElementsForOutlier && !IsPositionEmbedding(t.Name);
             if (eligible)
             {
                 bool scaleBased = t.Depth == CheckDepth.ScalesOnly;
                 double ratio = scaleBased ? t.ScaleOutlierRatio : t.OutlierRatio;
                 string what = scaleBased ? "block scale" : "weight";
-                if (ratio >= o.WarnRatio)
+                if (ratio >= o.WarnRatio && t.MaxAbs >= o.OutlierMinAbs)
                 {
                     var sev = ratio >= o.BadRatio ? Severity.Bad : Severity.Warning;
                     report.Add(sev, "outlier",
@@ -447,6 +457,11 @@ public static class HealthScanner
                 }
                 else if (!IsEmbeddingLike(t.Name) && (double)t.ZeroBlocks / t.BlocksChecked >= o.ZeroBlockWarnFraction)
                 {
+                    if (report.Mode == ScanMode.Quick && IsMoeExpertTensor(t.Name, t.Dims))
+                    {
+                        report.Add(Severity.Info, "zero-blocks-moe", $"{100.0 * t.ZeroBlocks / t.BlocksChecked:F0}% of its blocks{sampledNote} are all zero. This is a MoE expert tensor; in quick mode the sample can land on experts that are stored as zeros, so it is not counted as a warning. Use --full to check every byte.", t.Name, t.File);
+                        continue;
+                    }
                     report.Add(Severity.Warning, "zero-blocks", $"{100.0 * t.ZeroBlocks / t.BlocksChecked:F0}% of its blocks{sampledNote} are all zero. That often means part of the file was never written.", t.Name, t.File);
                 }
             }
@@ -514,7 +529,8 @@ public static class HealthScanner
             if (nameLabel is not null) report.Info["label_filename"] = nameLabel;
 
             if (metaLabel is not null && nameLabel is not null && Labels.PrimaryTypes(metaLabel) is not null
-                && !metaLabel.StartsWith(nameLabel, StringComparison.OrdinalIgnoreCase) && !nameLabel.StartsWith(metaLabel, StringComparison.OrdinalIgnoreCase))
+                && !metaLabel.StartsWith(nameLabel, StringComparison.OrdinalIgnoreCase) && !nameLabel.StartsWith(metaLabel, StringComparison.OrdinalIgnoreCase)
+                && !Labels.SameFamily(metaLabel, nameLabel))
                 report.Add(Severity.Warning, "label-mismatch", $"The file name says {nameLabel}, but the file's own metadata says {metaLabel}. It may have been renamed or mislabeled.");
 
             var label = metaLabel ?? nameLabel;
@@ -522,7 +538,8 @@ public static class HealthScanner
             if (prim is not null)
             {
                 var primNames = prim.Select(GgmlTypes.NameOf).ToHashSet(StringComparer.Ordinal);
-                double share = mix.Where(m => primNames.Contains(m.Type)).Sum(m => m.Share);
+                var families = primNames.Select(Labels.Family).ToHashSet(StringComparer.Ordinal);
+                double share = mix.Where(m => primNames.Contains(m.Type) || families.Contains(Labels.Family(m.Type))).Sum(m => m.Share);
                 if (share < 0.10)
                     report.Add(Severity.Warning, "label-actual", $"It is labeled {label}, but only {share * 100:F0}% of its weight data is {string.Join("/", primNames)}; most is {mix[0].Type} ({mix[0].Share * 100:F0}%). The label does not match what is inside.");
             }
@@ -552,5 +569,33 @@ public static class Fmt
         double v = b; int i = 0;
         while (v >= 1024 && i < u.Length - 1) { v /= 1024; i++; }
         return i == 0 ? $"{b} B" : v.ToString(v >= 100 ? "F0" : "F1", CultureInfo.InvariantCulture) + " " + u[i];
+    }
+}
+
+/// <summary>Byte ranges read from one file; UnionLength counts overlapping ranges once.</summary>
+internal sealed class ReadRanges
+{
+    private readonly List<(long Start, long End)> _ranges = new();
+
+    public void Add(long start, long length)
+    {
+        if (length <= 0) return;
+        lock (_ranges) _ranges.Add((start, start + length));
+    }
+
+    public long UnionLength()
+    {
+        lock (_ranges)
+        {
+            if (_ranges.Count == 0) return 0;
+            var sorted = _ranges.OrderBy(r => r.Start).ToList();
+            long total = 0, curStart = sorted[0].Start, curEnd = sorted[0].End;
+            for (int i = 1; i < sorted.Count; i++)
+            {
+                if (sorted[i].Start > curEnd) { total += curEnd - curStart; curStart = sorted[i].Start; curEnd = sorted[i].End; }
+                else if (sorted[i].End > curEnd) curEnd = sorted[i].End;
+            }
+            return total + (curEnd - curStart);
+        }
     }
 }

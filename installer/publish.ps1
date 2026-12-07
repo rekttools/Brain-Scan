@@ -1,7 +1,7 @@
 # Builds self-contained single-file binaries for Windows and Linux and writes SHA256SUMS.txt.
 # Usage (from the repo root):  powershell -ExecutionPolicy Bypass -File installer\publish.ps1
 # Output: releases\<version>\<rid>\brainscan[.exe] and releases\<version>\SHA256SUMS.txt
-param([string]$Version = "0.1.0")
+param([string]$Version = "0.1.1")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $env:NUGET_PACKAGES = Join-Path $root "source\packages-cache"

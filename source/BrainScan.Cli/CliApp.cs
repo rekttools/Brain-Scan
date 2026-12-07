@@ -20,8 +20,9 @@ Scan:
   --full               Read and check every byte.
   -r, --recursive      Also scan sub-folders (folders are NOT recursive by default).
   --no-split           Do not look for the other parts of split models (-00001-of-0000N).
-  --warn-ratio N       Outlier ratio for a Warning (default 1000).
+  --warn-ratio N       Outlier ratio for a Warning (default 5000).
   --bad-ratio N        Outlier ratio for Bad (default 100000).
+  --outlier-min-abs X  Largest |value| must also reach X to count as an outlier (default 1.0).
   --threads N          Parallel tensor readers (default: half the CPU cores).
 
 Integrity:
@@ -170,6 +171,7 @@ Model files are only ever opened for reading. Output files are never written int
                 case "--no-split": a.Scan.FollowSplits = false; break;
                 case "--warn-ratio": a.Scan.WarnRatio = Num(); break;
                 case "--bad-ratio": a.Scan.BadRatio = Num(); break;
+                case "--outlier-min-abs": a.Scan.OutlierMinAbs = Num(); break;
                 case "--threads": a.Scan.MaxParallelism = (int)Math.Clamp(Num(), 1, 256); break;
                 case "--sha256": a.Scan.HashFiles = true; break;
                 case "--expect-sha256":

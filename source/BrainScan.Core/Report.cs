@@ -90,7 +90,13 @@ public sealed class ScanOptions
     public long QuickBytesPerTensor { get; set; } = 1L << 20;
     public int QuickWindows { get; set; } = 8;
     /// <summary>Outlier ratio (largest |w| / median |w|) that raises a Warning.</summary>
-    public double WarnRatio { get; set; } = 1000;
+    public double WarnRatio { get; set; } = 5000;
+    /// <summary>
+    /// The largest absolute value must also reach this floor before an outlier is reported.
+    /// Stops false alarms on tensors whose typical size is tiny (for example position embeddings,
+    /// where a largest value of 0.3 can be 150,000x a median of 0.000002).
+    /// </summary>
+    public double OutlierMinAbs { get; set; } = 1.0;
     /// <summary>Outlier ratio that makes the file Bad.</summary>
     public double BadRatio { get; set; } = 100_000;
     /// <summary>Tensors with fewer elements (and all 1-D tensors) skip the outlier test.</summary>
