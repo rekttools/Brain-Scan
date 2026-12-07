@@ -236,4 +236,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 
-To be decided before the first public release.
+Brain Scan is released under the [MIT License](LICENSE), Copyright (c) 2026 Rekt.Tools.
