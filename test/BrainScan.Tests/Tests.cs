@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
-using GgufHealthCheck.Cli;
-using GgufHealthCheck.Core;
+using BrainScan.Cli;
+using BrainScan.Core;
 
-namespace GgufHealthCheck.Tests;
+namespace BrainScan.Tests;
 
 public static class Tests
 {
@@ -13,8 +13,8 @@ public static class Tests
         get
         {
             var dir = new DirectoryInfo(AppContext.BaseDirectory);
-            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "GgufHealthCheck.Tests.csproj"))) dir = dir.Parent;
-            var root = dir is null ? Path.Combine(Path.GetTempPath(), "gguf-health-tests") : Path.Combine(dir.Parent!.FullName, "_tmp");
+            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "BrainScan.Tests.csproj"))) dir = dir.Parent;
+            var root = dir is null ? Path.Combine(Path.GetTempPath(), "brainscan-tests") : Path.Combine(dir.Parent!.FullName, "_tmp");
             Directory.CreateDirectory(root);
             return root;
         }

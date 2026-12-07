@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 /// <summary>Raised when the GGUF header cannot be parsed.</summary>
 public sealed class GgufFormatException : Exception

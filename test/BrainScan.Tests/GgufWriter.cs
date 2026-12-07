@@ -1,8 +1,8 @@
 using System.Buffers.Binary;
 using System.Text;
-using GgufHealthCheck.Core;
+using BrainScan.Core;
 
-namespace GgufHealthCheck.Tests;
+namespace BrainScan.Tests;
 
 /// <summary>Builds small synthetic GGUF files for tests. Never used on real models.</summary>
 public sealed class GgufWriter

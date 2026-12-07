@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 /// <summary>Text, Markdown and JSON output. No full paths are written unless asked.</summary>
 public static class ReportWriter
@@ -54,7 +54,7 @@ public static class ReportWriter
     public static string Markdown(IReadOnlyList<ModelReport> reports, string toolVersion)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("# GGUF Health Check report");
+        sb.AppendLine("# Brain Scan report");
         sb.AppendLine();
         sb.AppendLine($"Tool: {toolVersion}. Generated {DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture)}.");
         sb.AppendLine();

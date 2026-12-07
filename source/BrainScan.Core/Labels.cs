@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 /// <summary>Quant labels: general.file_type ids, file-name labels and the tensor type each label is built on.</summary>
 public static class Labels

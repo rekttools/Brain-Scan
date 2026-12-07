@@ -1,0 +1,34 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BrainScan.Core", "BrainScan.Core\BrainScan.Core.csproj", "{DB4E058B-10C6-4A77-B3BD-4C0E0F91B640}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BrainScan.Cli", "BrainScan.Cli\BrainScan.Cli.csproj", "{F59B622C-C92C-47C1-A3C5-11CA468194FD}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BrainScan.Tests", "..\test\BrainScan.Tests\BrainScan.Tests.csproj", "{C0D461B6-FB9B-4841-9C7C-4EAA876448E9}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{DB4E058B-10C6-4A77-B3BD-4C0E0F91B640}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DB4E058B-10C6-4A77-B3BD-4C0E0F91B640}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DB4E058B-10C6-4A77-B3BD-4C0E0F91B640}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DB4E058B-10C6-4A77-B3BD-4C0E0F91B640}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F59B622C-C92C-47C1-A3C5-11CA468194FD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F59B622C-C92C-47C1-A3C5-11CA468194FD}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F59B622C-C92C-47C1-A3C5-11CA468194FD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F59B622C-C92C-47C1-A3C5-11CA468194FD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C0D461B6-FB9B-4841-9C7C-4EAA876448E9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C0D461B6-FB9B-4841-9C7C-4EAA876448E9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C0D461B6-FB9B-4841-9C7C-4EAA876448E9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C0D461B6-FB9B-4841-9C7C-4EAA876448E9}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

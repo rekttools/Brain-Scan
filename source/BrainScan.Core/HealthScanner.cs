@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 /// <summary>
 /// Read-only GGUF health scanner. Model files are opened with FileAccess.Read and FileShare.Read

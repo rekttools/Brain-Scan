@@ -1,19 +1,19 @@
 using System.Globalization;
-using GgufHealthCheck.Core;
+using BrainScan.Core;
 
-namespace GgufHealthCheck.Cli;
+namespace BrainScan.Cli;
 
 /// <summary>Command-line front end. Exit codes: 0 Good, 1 Warning, 2 Bad, 3 error.</summary>
 public static class CliApp
 {
     public const int ExitGood = 0, ExitWarning = 1, ExitBad = 2, ExitError = 3;
-    public static string ToolVersion => "gguf-health " + (typeof(CliApp).Assembly.GetName().Version?.ToString(3) ?? "0.0.0");
+    public static string ToolVersion => "brainscan " + (typeof(CliApp).Assembly.GetName().Version?.ToString(3) ?? "0.0.0");
 
     public const string Help = """
-gguf-health - read-only health check for GGUF model files
+brainscan - read-only health check for GGUF model files
 
 Usage:
-  gguf-health [options] <file-or-folder> [more files or folders]
+  brainscan [options] <file-or-folder> [more files or folders]
 
 Scan:
   --quick              Sampled scan plus every structural check (default).
@@ -56,11 +56,11 @@ Model files are only ever opened for reading. Output files are never written int
     {
         Args a;
         try { a = Parse(argv); }
-        catch (ArgumentException ex) { stderr.WriteLine("error: " + ex.Message); stderr.WriteLine("Run 'gguf-health --help' for usage."); return ExitError; }
+        catch (ArgumentException ex) { stderr.WriteLine("error: " + ex.Message); stderr.WriteLine("Run 'brainscan --help' for usage."); return ExitError; }
 
         if (a.Help) { stdout.Write(Help); return ExitGood; }
         if (a.Version) { stdout.WriteLine(ToolVersion); return ExitGood; }
-        if (a.Paths.Count == 0) { stderr.WriteLine("error: give a GGUF file or a folder to scan."); stderr.WriteLine("Run 'gguf-health --help' for usage."); return ExitError; }
+        if (a.Paths.Count == 0) { stderr.WriteLine("error: give a GGUF file or a folder to scan."); stderr.WriteLine("Run 'brainscan --help' for usage."); return ExitError; }
 
         List<string> files;
         try { files = CollectFiles(a.Paths, a.Recursive, a.Scan.FollowSplits); }

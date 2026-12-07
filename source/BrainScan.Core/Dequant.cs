@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 /// <summary>
 /// Turns raw ggml blocks into float values. Formulas follow the public ggml reference

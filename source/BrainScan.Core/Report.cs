@@ -1,4 +1,4 @@
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 public enum Verdict { Good = 0, Warning = 1, Bad = 2 }
 

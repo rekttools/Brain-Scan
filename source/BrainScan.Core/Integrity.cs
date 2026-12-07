@@ -2,12 +2,12 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 /// <summary>Per-tensor SHA-256 manifests and known-good comparisons.</summary>
 public static class Integrity
 {
-    public const string ManifestFormat = "gguf-health-manifest";
+    public const string ManifestFormat = "brainscan-manifest";
 
     /// <summary>Builds a manifest (file names only, never full paths). Needs a scan with HashTensors on.</summary>
     public static JsonObject BuildManifest(ModelReport r, string toolVersion)
@@ -45,7 +45,7 @@ public static class Integrity
     public static Dictionary<string, ManifestTensor> ReadManifest(string path)
     {
         var node = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? throw new InvalidDataException("Manifest is not a JSON object.");
-        if ((string?)node["format"] != ManifestFormat) throw new InvalidDataException("This is not a gguf-health manifest.");
+        if ((string?)node["format"] != ManifestFormat) throw new InvalidDataException("This is not a brainscan manifest.");
         var map = new Dictionary<string, ManifestTensor>(StringComparer.Ordinal);
         foreach (var t in node["tensors"] as JsonArray ?? new JsonArray())
         {

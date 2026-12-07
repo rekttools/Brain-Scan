@@ -1,6 +1,6 @@
-using GgufHealthCheck.Core;
+using BrainScan.Core;
 
-namespace GgufHealthCheck.Tests;
+namespace BrainScan.Tests;
 
 /// <summary>Named synthetic fixtures shared by the tests and the --write-fixtures command.</summary>
 public static class Fixtures

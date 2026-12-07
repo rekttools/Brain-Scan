@@ -1,4 +1,4 @@
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 /// <summary>How deeply the scanner can look inside a tensor type.</summary>
 public enum CheckDepth

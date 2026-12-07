@@ -8,7 +8,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../source/GgufHealthCheck.Core/GgufHealthCheck.Core.csproj" />
-    <ProjectReference Include="../../source/GgufHealthCheck.Cli/GgufHealthCheck.Cli.csproj" />
+    <ProjectReference Include="../../source/BrainScan.Core/BrainScan.Core.csproj" />
+    <ProjectReference Include="../../source/BrainScan.Cli/BrainScan.Cli.csproj" />
   </ItemGroup>
 </Project>

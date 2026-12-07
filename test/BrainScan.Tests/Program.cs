@@ -1,9 +1,9 @@
 using System.Diagnostics;
-using GgufHealthCheck.Tests;
+using BrainScan.Tests;
 
 // Minimal dependency-free test runner (no NuGet packages needed).
-//   GgufHealthCheck.Tests                 run all tests
-//   GgufHealthCheck.Tests --write-fixtures <dir>   write the QA fixture set
+//   BrainScan.Tests                 run all tests
+//   BrainScan.Tests --write-fixtures <dir>   write the QA fixture set
 if (args.Length == 2 && args[0] == "--write-fixtures")
 {
     Directory.CreateDirectory(args[1]);
@@ -19,12 +19,12 @@ if (args.Length == 2 && args[0] == "--dump-golden")
     Directory.CreateDirectory(args[1]);
     foreach (var id in Tests.GoldenScaleOffsets.Keys)
     {
-        var name = GgufHealthCheck.Core.GgmlTypes.NameOf(id);
+        var name = BrainScan.Core.GgmlTypes.NameOf(id);
         var input = Tests.GoldenInput(id);
         File.WriteAllBytes(Path.Combine(args[1], name + ".bin"), input);
-        var t = GgufHealthCheck.Core.GgmlTypes.Get(id)!;
+        var t = BrainScan.Core.GgmlTypes.Get(id)!;
         var o = new float[input.Length / t.TypeSize * t.BlockSize];
-        GgufHealthCheck.Core.Dequant.Decode(id, input, o);
+        BrainScan.Core.Dequant.Decode(id, input, o);
         var bytes = new byte[o.Length * 4];
         Buffer.BlockCopy(o, 0, bytes, 0, bytes.Length);
         File.WriteAllBytes(Path.Combine(args[1], name + ".f32"), bytes);

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace GgufHealthCheck.Core;
+namespace BrainScan.Core;
 
 /// <summary>Finds the shards of a split model ("name-00001-of-00003.gguf").</summary>
 public static class SplitSet

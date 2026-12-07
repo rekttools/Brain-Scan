@@ -1,4 +1,4 @@
-# GGUF Health Check (`gguf-health`)
+# Brain Scan (`brainscan`)
 
 A fast, **read-only** command-line tool that checks GGUF model files and gives each one a plain verdict:
 **GOOD**, **WARNING** or **BAD**, with the reason, the tensor name and what to do about it.
@@ -10,7 +10,7 @@ parts of split models, and files whose quant label does not match what is actual
 One small self-contained binary for Windows and Linux. No Python, no runtime install, no network.
 
 ```text
-$ gguf-health models/
+$ brainscan models/
 Verdict        Size  Tensors       Read     Time  Model
 --------------------------------------------------------------------------
 GOOD         4.6 GB      291     291 MB     1.9s  Qwen3-8B-Q4_K_M.gguf
@@ -36,15 +36,15 @@ Download the binary for your system from the release page and check it against `
 
 **Windows (x64)**
 ```powershell
-Get-FileHash .\gguf-health.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
-.\gguf-health.exe --help
+Get-FileHash .\brainscan.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
+.\brainscan.exe --help
 ```
 
 **Linux (x64)**
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-chmod +x gguf-health
-./gguf-health --help
+chmod +x brainscan
+./brainscan --help
 ```
 
 Put it anywhere on your `PATH` if you like. There is nothing to install and nothing to uninstall.
@@ -52,7 +52,7 @@ Put it anywhere on your `PATH` if you like. There is nothing to install and noth
 ## Usage
 
 ```text
-gguf-health [options] <file-or-folder> [more files or folders]
+brainscan [options] <file-or-folder> [more files or folders]
 ```
 
 | Option | What it does |
@@ -78,16 +78,16 @@ gguf-health [options] <file-or-folder> [more files or folders]
 ### Examples
 
 ```sh
-gguf-health model.gguf                        # quick check of one file
-gguf-health --full model.gguf                 # read every byte
-gguf-health ~/models                          # every GGUF in a folder (not sub-folders)
-gguf-health -r ~/models -q                    # whole tree, one line each
-gguf-health model-00001-of-00003.gguf         # checks all three parts as one model
-gguf-health --sha256 ~/.ollama/models/blobs   # Ollama blobs: verify content hash against the blob name
-gguf-health --manifest ~/manifests/m.json model.gguf      # record a known-good state
-gguf-health --verify ~/manifests/m.json model.gguf        # later: did anything change?
-gguf-health --compare good-copy.gguf suspect-copy.gguf    # which tensors differ?
-gguf-health --json --tensors model.gguf > report.json     # for scripts and CI
+brainscan model.gguf                        # quick check of one file
+brainscan --full model.gguf                 # read every byte
+brainscan ~/models                          # every GGUF in a folder (not sub-folders)
+brainscan -r ~/models -q                    # whole tree, one line each
+brainscan model-00001-of-00003.gguf         # checks all three parts as one model
+brainscan --sha256 ~/.ollama/models/blobs   # Ollama blobs: verify content hash against the blob name
+brainscan --manifest ~/manifests/m.json model.gguf      # record a known-good state
+brainscan --verify ~/manifests/m.json model.gguf        # later: did anything change?
+brainscan --compare good-copy.gguf suspect-copy.gguf    # which tensors differ?
+brainscan --json --tensors model.gguf > report.json     # for scripts and CI
 ```
 
 Progress and status lines go to stderr; results go to stdout, so `--json` output is always clean.
@@ -105,7 +105,7 @@ Progress and status lines go to stderr; results go to stdout, so `--json` output
 
 ```json
 {
-  "tool": "gguf-health 0.1.0",
+  "tool": "brainscan 0.1.0",
   "overall": "BAD",
   "models": [
     {
@@ -199,9 +199,9 @@ GGUF format's Python reference implementation.
 Requires the .NET 8 SDK. No NuGet packages beyond the .NET SDK itself.
 
 ```sh
-dotnet build source/GgufHealthCheck.sln -c Release
-dotnet run --project test/GgufHealthCheck.Tests            # unit tests (dependency-free runner)
-dotnet run --project source/GgufHealthCheck.Cli -- --help
+dotnet build source/BrainScan.sln -c Release
+dotnet run --project test/BrainScan.Tests            # unit tests (dependency-free runner)
+dotnet run --project source/BrainScan.Cli -- --help
 ```
 
 Release binaries (self-contained, single file, trimmed) for both systems plus `SHA256SUMS.txt`:
@@ -212,14 +212,14 @@ powershell -ExecutionPolicy Bypass -File installer/publish.ps1  # Windows
 ```
 
 The test fixtures in `test/fixtures` are tiny synthetic GGUF files made by the test project
-(`GgufHealthCheck.Tests --write-fixtures <dir>`); no real model is needed or included.
+(`BrainScan.Tests --write-fixtures <dir>`); no real model is needed or included.
 
 ## Using the engine in your own app
 
-`GgufHealthCheck.Core` is a plain .NET 8 library with no dependencies:
+`BrainScan.Core` is a plain .NET 8 library with no dependencies:
 
 ```csharp
-using GgufHealthCheck.Core;
+using BrainScan.Core;
 
 var options = new ScanOptions { Mode = ScanMode.Quick };
 var progress = new Progress<ScanProgress>(p => Console.WriteLine($"{p.TensorsDone}/{p.TensorsTotal}"));
