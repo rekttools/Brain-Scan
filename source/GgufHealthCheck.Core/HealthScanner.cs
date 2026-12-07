@@ -1,0 +1,556 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
+
+namespace GgufHealthCheck.Core;
+
+/// <summary>
+/// Read-only GGUF health scanner. Model files are opened with FileAccess.Read and FileShare.Read
+/// and are never written, moved or deleted.
+/// </summary>
+public static class HealthScanner
+{
+    private const int ChunkBytes = 1 << 20;
+
+    // Byte offsets of half-precision scale fields inside one block, first entry = main scale "d".
+    private static readonly Dictionary<int, int[]> ScaleOffsets = new()
+    {
+        [GgmlTypes.Q4_0] = new[] { 0 }, [GgmlTypes.Q4_1] = new[] { 0, 2 }, [GgmlTypes.Q5_0] = new[] { 0 },
+        [GgmlTypes.Q5_1] = new[] { 0, 2 }, [GgmlTypes.Q8_0] = new[] { 0 }, [GgmlTypes.Q8_1] = new[] { 0 },
+        [GgmlTypes.Q2_K] = new[] { 80, 82 }, [GgmlTypes.Q3_K] = new[] { 108 }, [GgmlTypes.Q4_K] = new[] { 0, 2 },
+        [GgmlTypes.Q5_K] = new[] { 0, 2 }, [GgmlTypes.Q6_K] = new[] { 208 },
+        [GgmlTypes.IQ2_XXS] = new[] { 0 }, [GgmlTypes.IQ2_XS] = new[] { 0 }, [GgmlTypes.IQ3_XXS] = new[] { 0 },
+        [GgmlTypes.IQ1_S] = new[] { 0 }, [GgmlTypes.IQ4_NL] = new[] { 0 }, [GgmlTypes.IQ3_S] = new[] { 0 },
+        [GgmlTypes.IQ2_S] = new[] { 0 }, [GgmlTypes.IQ4_XS] = new[] { 0 },
+        [GgmlTypes.TQ1_0] = new[] { 52 }, [GgmlTypes.TQ2_0] = new[] { 64 },
+    };
+
+    private static readonly Regex OllamaBlob = new("^sha256[-:](?<h>[0-9a-fA-F]{64})$", RegexOptions.CultureInvariant);
+
+    /// <summary>True if the file starts with the GGUF magic. Opens read-only.</summary>
+    public static bool LooksLikeGguf(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 16);
+            Span<byte> b = stackalloc byte[4];
+            return fs.Read(b) == 4 && b[0] == (byte)'G' && b[1] == (byte)'G' && b[2] == (byte)'U' && b[3] == (byte)'F';
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>Scans one model file (and its sibling shards when it is part of a split set).</summary>
+    public static ModelReport Scan(string path, ScanOptions? options = null, IProgress<ScanProgress>? progress = null, CancellationToken ct = default)
+    {
+        options ??= new ScanOptions();
+        var sw = Stopwatch.StartNew();
+        var full = Path.GetFullPath(path);
+        if (!File.Exists(full)) throw new FileNotFoundException("File not found.", full);
+
+        var mode = options.HashTensors ? ScanMode.Full : options.Mode;
+        var report = new ModelReport { Path = full, Mode = mode };
+
+        var shards = new List<string> { full };
+        var split = options.FollowSplits ? SplitSet.Parse(Path.GetFileName(full)) : null;
+        if (split is not null)
+        {
+            var expected = SplitSet.ExpectedShards(full);
+            var missing = expected.Where(p => !File.Exists(p)).ToList();
+            foreach (var m in missing)
+                report.Add(Severity.Bad, "split-missing", $"Part {Path.GetFileName(m)} of this {split.Count}-part model is missing. The model cannot load without every part.");
+            shards = expected.Where(File.Exists).ToList();
+            report.Info["parts"] = split.Count.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var headers = new List<(string Path, GgufFile? Header)>();
+        for (int i = 0; i < shards.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var g = ScanFile(shards[i], report, options, mode, progress, ct);
+            headers.Add((shards[i], g));
+        }
+
+        if (split is not null) CheckSplitSet(report, headers, split);
+        CheckDuplicates(report);
+        TensorFindings(report, options);
+        LabelCheck(report, headers.FirstOrDefault(h => h.Header is not null).Header, split?.Stem ?? Path.GetFileNameWithoutExtension(full));
+        Coverage(report, mode);
+
+        if (options.HashTensors && report.Tensors.All(t => t.Sha256 is not null))
+            report.ContentRoot = ContentRoot(report.Tensors);
+
+        report.Elapsed = sw.Elapsed;
+        return report;
+    }
+
+    /// <summary>Order-independent hash over every tensor's name and SHA-256.</summary>
+    public static string ContentRoot(IEnumerable<TensorReport> tensors)
+    {
+        var sb = new StringBuilder();
+        foreach (var t in tensors.OrderBy(t => t.Name, StringComparer.Ordinal))
+            sb.Append(t.Name).Append('\0').Append(t.Sha256).Append('\n');
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()))).ToLowerInvariant();
+    }
+
+    private static GgufFile? ScanFile(string path, ModelReport report, ScanOptions o, ScanMode mode, IProgress<ScanProgress>? progress, CancellationToken ct)
+    {
+        var name = Path.GetFileName(path);
+        long length = new FileInfo(path).Length;
+        var fr = new FileReport { Path = path, Length = length };
+        report.Files.Add(fr);
+
+        GgufFile g;
+        try
+        {
+            g = GgufFile.Read(path);
+        }
+        catch (GgufFormatException ex)
+        {
+            report.Add(Severity.Bad, ex.Truncated ? "truncated-header" : "header", ex.Message, file: name);
+            if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, ct);
+            return null;
+        }
+        fr.HeaderOk = true;
+        fr.Version = g.Version;
+        fr.TensorCount = g.Tensors.Count;
+        fr.DataOffset = g.DataOffset;
+        fr.Alignment = g.Alignment;
+        foreach (var n in g.HeaderNotes) report.Add(Severity.Warning, "header-note", n, file: name);
+        if (g.Tensors.Count == 0)
+            report.Add(Severity.Warning, "no-tensors", "This file has no weights in it (vocab-only or damaged).", file: name);
+
+        // ---- Structural checks ----
+        var placed = new List<(GgufTensorInfo T, long Start, long End)>();
+        long missingTensors = 0, missingBytes = 0; string? firstMissing = null;
+        var scanList = new List<(GgufTensorInfo T, long Start, TensorReport R)>();
+        foreach (var t in g.Tensors)
+        {
+            long? size = t.ByteSize;
+            long start = (long)Math.Min(t.RelativeOffset, (ulong)(long.MaxValue / 2)) + g.DataOffset;
+            var tr = new TensorReport
+            {
+                Name = t.Name, Type = t.TypeName, Dims = t.Dims, File = name, Offset = start, Bytes = size,
+                Depth = t.Type?.Depth ?? CheckDepth.NotChecked,
+            };
+            report.Tensors.Add(tr);
+
+            if (t.Type is null)
+            {
+                report.Add(Severity.Warning, "unknown-type", $"Uses tensor type id {t.TypeId}, which this tool does not know, so its size and layout cannot be checked.", t.Name, name);
+                tr.Missing = true;
+                continue;
+            }
+            if (size is null)
+            {
+                report.Add(Severity.Bad, "bad-shape", $"Its shape [{string.Join(", ", t.Dims)}] does not fit {t.TypeName} blocks of {t.Type.BlockSize}. The header is damaged.", t.Name, name);
+                tr.Missing = true;
+                continue;
+            }
+            if (t.RelativeOffset % g.Alignment != 0)
+                report.Add(Severity.Bad, "misaligned", $"Its data offset is not a multiple of the file's {g.Alignment}-byte alignment. Loaders will reject or misread it.", t.Name, name);
+
+            long end = start + size.Value;
+            placed.Add((t, start, end));
+            if (end > length)
+            {
+                missingTensors++;
+                missingBytes = Math.Max(missingBytes, end - length);
+                firstMissing ??= t.Name;
+                tr.Missing = true;
+                continue;
+            }
+            scanList.Add((t, start, tr));
+        }
+
+        if (missingTensors > 0)
+            report.Add(Severity.Bad, "truncated", $"The file is cut short: {missingTensors} tensor(s) (first: {firstMissing}) run past the end of the file, at least {Fmt.Bytes(missingBytes)} is missing. Re-download it.", file: name);
+
+        placed.Sort((a, b) => a.Start.CompareTo(b.Start));
+        for (int i = 1; i < placed.Count; i++)
+        {
+            if (placed[i].Start < placed[i - 1].End)
+                report.Add(Severity.Bad, "overlap", $"Its data overlaps tensor {placed[i - 1].T.Name}. The header is damaged.", placed[i].T.Name, name);
+        }
+        if (placed.Count > 0 && missingTensors == 0)
+        {
+            long lastEnd = placed.Max(p => p.End);
+            long extra = length - GgufFile.AlignUp(lastEnd, g.Alignment);
+            if (extra > 0)
+                report.Add(Severity.Warning, "extra-bytes", $"There are {Fmt.Bytes(extra)} of extra data after the last tensor. The file may have been joined or written wrong.", file: name);
+        }
+
+        // ---- Tail of zeros (pre-sized file from an unfinished download) ----
+        if (g.DataOffset < length)
+        {
+            fr.TrailingZeroBytes = TrailingZeros(path, g.DataOffset, length, Math.Max(o.TailZeroBadBytes * 2, 64L << 20), ct);
+            if (fr.TrailingZeroBytes >= o.TailZeroBadBytes)
+                report.Add(Severity.Bad, "zero-tail", $"The last {Fmt.Bytes(fr.TrailingZeroBytes)}{(fr.TrailingZeroBytes >= Math.Max(o.TailZeroBadBytes * 2, 64L << 20) ? "+" : "")} of the file are all zeros. This usually means the download stopped early but the file was already full size. Re-download it.", file: name);
+            else if (fr.TrailingZeroBytes >= o.TailZeroWarnBytes)
+                report.Add(Severity.Warning, "zero-tail", $"The last {Fmt.Bytes(fr.TrailingZeroBytes)} of the file are all zeros. That can be normal padding, but it can also mean an unfinished download.", file: name);
+        }
+
+        // ---- Tensor data ----
+        int done = 0;
+        long bytesRead = 0;
+        using (var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess))
+        {
+            var po = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, o.MaxParallelism), CancellationToken = ct };
+            Parallel.ForEach(scanList, po, item =>
+            {
+                ScanTensor(h, item.Start, item.T, item.R, o, mode, ct, n => Interlocked.Add(ref bytesRead, n));
+                int d = Interlocked.Increment(ref done);
+                progress?.Report(new ScanProgress(name, d, scanList.Count, Interlocked.Read(ref bytesRead), "tensors"));
+            });
+        }
+        report.BytesRead += bytesRead;
+
+        if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, ct);
+        return g;
+    }
+
+    private static void HashWholeFile(string path, FileReport fr, ModelReport report, ScanOptions o, CancellationToken ct)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+        using var ih = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buf = new byte[4 << 20];
+        int n;
+        while ((n = fs.Read(buf, 0, buf.Length)) > 0) { ct.ThrowIfCancellationRequested(); ih.AppendData(buf, 0, n); report.BytesRead += n; }
+        fr.Sha256 = Convert.ToHexString(ih.GetHashAndReset()).ToLowerInvariant();
+
+        string? expected = o.ExpectedSha256;
+        string source = "the expected hash you gave";
+        var m = OllamaBlob.Match(Path.GetFileName(path));
+        if (expected is null && m.Success) { expected = m.Groups["h"].Value; source = "the hash in its file name"; }
+        if (expected is null) return;
+        if (string.Equals(expected.Trim(), fr.Sha256, StringComparison.OrdinalIgnoreCase))
+            report.Add(Severity.Info, "sha256-match", $"SHA-256 matches {source}.", file: Path.GetFileName(path));
+        else
+            report.Add(Severity.Bad, "sha256-mismatch", $"SHA-256 does not match {source}. The file is not the one it should be (damaged or swapped).", file: Path.GetFileName(path));
+    }
+
+    private static long TrailingZeros(string path, long dataStart, long length, long cap, CancellationToken ct)
+    {
+        using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess);
+        var buf = new byte[ChunkBytes];
+        long zeros = 0, pos = length;
+        while (pos > dataStart && zeros < cap)
+        {
+            ct.ThrowIfCancellationRequested();
+            int len = (int)Math.Min(buf.Length, pos - dataStart);
+            pos -= len;
+            var span = buf.AsSpan(0, len);
+            ReadExact(h, span, pos);
+            int last = span.LastIndexOfAnyExcept((byte)0);
+            if (last >= 0) return zeros + (len - 1 - last);
+            zeros += len;
+        }
+        return zeros;
+    }
+
+    private static int ReadExact(SafeFileHandle h, Span<byte> dst, long offset)
+    {
+        int got = 0;
+        while (got < dst.Length)
+        {
+            int n = RandomAccess.Read(h, dst[got..], offset + got);
+            if (n <= 0) break;
+            got += n;
+        }
+        return got;
+    }
+
+    private static void ScanTensor(SafeFileHandle h, long absStart, GgufTensorInfo ti, TensorReport tr, ScanOptions o, ScanMode mode, CancellationToken ct, Action<long> addBytes)
+    {
+        var t = ti.Type!;
+        long size = ti.ByteSize!.Value;
+        int blockBytes = t.TypeSize;
+        int groupBlocks = t.BlockSize == 1 ? 256 : 1;
+        int groupBytes = blockBytes * groupBlocks;
+        bool readAll = mode == ScanMode.Full || o.HashTensors || size <= o.QuickBytesPerTensor;
+
+        var windows = new List<(long Off, long Len)>();
+        if (readAll || size == 0) windows.Add((0, size));
+        else
+        {
+            int k = Math.Max(2, o.QuickWindows);
+            long winLen = Math.Max(groupBytes, o.QuickBytesPerTensor / k / groupBytes * groupBytes);
+            long lastStart = (size - winLen) / blockBytes * blockBytes;
+            long prevEnd = 0;
+            for (int i = 0; i < k; i++)
+            {
+                long s = (long)((double)lastStart * i / (k - 1)) / blockBytes * blockBytes;
+                s = Math.Max(s, prevEnd);
+                long e = Math.Min(size, s + winLen);
+                if (e > s) { windows.Add((s, e - s)); prevEnd = e; }
+            }
+            tr.Sampled = true;
+        }
+
+        long elemsPlanned = windows.Sum(w => w.Len) / blockBytes * t.BlockSize;
+        long blocksPlanned = windows.Sum(w => w.Len) / blockBytes;
+        long stride = Math.Max(1, elemsPlanned / Math.Max(1, o.SampleTarget));
+        long scaleStride = Math.Max(1, blocksPlanned / Math.Max(1, o.SampleTarget));
+        var sample = new float[Math.Min(elemsPlanned, (long)o.SampleTarget + 1)];
+        int sampleN = 0;
+        var scaleSample = new float[Math.Min(blocksPlanned, (long)o.SampleTarget + 1)];
+        int scaleN = 0;
+        float scaleMax = 0;
+
+        ScaleOffsets.TryGetValue(ti.TypeId, out var scaleOffs);
+        bool decode = t.Depth == CheckDepth.Values;
+        using var ih = o.HashTensors ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
+
+        int chunk = Math.Max(groupBytes, ChunkBytes / groupBytes * groupBytes);
+        var buf = new byte[chunk];
+        var vals = decode ? new float[chunk / blockBytes * t.BlockSize] : Array.Empty<float>();
+        long elemIdx = 0, blockIdx = 0;
+        double maxAbs = 0;
+
+        foreach (var (off, len) in windows)
+        {
+            long done = 0;
+            while (done < len)
+            {
+                ct.ThrowIfCancellationRequested();
+                int want = (int)Math.Min(chunk, len - done);
+                var span = buf.AsSpan(0, want);
+                int got = ReadExact(h, span, absStart + off + done);
+                addBytes(got);
+                tr.BytesRead += got;
+                if (got < want) { tr.Missing = true; return; }
+                ih?.AppendData(span);
+
+                for (int gofs = 0; gofs < want; gofs += groupBytes)
+                {
+                    var g = span.Slice(gofs, Math.Min(groupBytes, want - gofs));
+                    tr.BlocksChecked++;
+                    if (g.IndexOfAnyExcept((byte)0) < 0) tr.ZeroBlocks++;
+                }
+
+                int blocks = want / blockBytes;
+                if (scaleOffs is not null)
+                {
+                    for (int b = 0; b < blocks; b++, blockIdx++)
+                    {
+                        var blk = span.Slice(b * blockBytes, blockBytes);
+                        bool bad = false;
+                        foreach (var so in scaleOffs)
+                        {
+                            float d = Dequant.Half(blk[so..]);
+                            if (!float.IsFinite(d)) bad = true;
+                        }
+                        if (bad) { tr.ScaleNaNOrInf++; continue; }
+                        float a = Math.Abs(Dequant.Half(blk[scaleOffs[0]..]));
+                        if (a > scaleMax) scaleMax = a;
+                        if (blockIdx % scaleStride == 0 && scaleN < scaleSample.Length) scaleSample[scaleN++] = a;
+                    }
+                }
+
+                if (decode)
+                {
+                    int n = blocks * t.BlockSize;
+                    Dequant.Decode(ti.TypeId, span[..(blocks * blockBytes)], vals);
+                    for (int i = 0; i < n; i++, elemIdx++)
+                    {
+                        float v = vals[i];
+                        if (float.IsNaN(v)) { tr.NaNCount++; continue; }
+                        if (float.IsInfinity(v)) { tr.InfCount++; continue; }
+                        float a = Math.Abs(v);
+                        if (a > maxAbs) maxAbs = a;
+                        if (elemIdx % stride == 0 && sampleN < sample.Length) sample[sampleN++] = a;
+                    }
+                    tr.ValuesChecked += n;
+                }
+                done += want;
+            }
+        }
+
+        if (decode)
+        {
+            tr.MaxAbs = maxAbs;
+            tr.MedianAbs = RobustTypical(sample.AsSpan(0, sampleN));
+            tr.OutlierRatio = tr.MedianAbs > 0 ? maxAbs / tr.MedianAbs : 0;
+        }
+        if (scaleOffs is not null && scaleN > 0)
+        {
+            double typical = RobustTypical(scaleSample.AsSpan(0, scaleN));
+            tr.ScaleOutlierRatio = typical > 0 ? scaleMax / typical : 0;
+            if (!decode) { tr.MaxAbs = scaleMax; tr.MedianAbs = typical; }
+        }
+        if (ih is not null) tr.Sha256 = Convert.ToHexString(ih.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    /// <summary>Median of |x|, ignoring exact zeros when the median itself is zero.</summary>
+    internal static double RobustTypical(Span<float> absValues)
+    {
+        if (absValues.Length == 0) return 0;
+        var copy = absValues.ToArray();
+        Array.Sort(copy);
+        double med = copy[copy.Length / 2];
+        if (med > 0) return med;
+        int firstNonZero = Array.FindIndex(copy, v => v > 0);
+        if (firstNonZero < 0) return 0;
+        return copy[firstNonZero + (copy.Length - firstNonZero) / 2];
+    }
+
+    private static bool IsEmbeddingLike(string name) =>
+        name.Contains("token_embd", StringComparison.Ordinal) || name.StartsWith("output", StringComparison.Ordinal) ||
+        name.Contains("embed", StringComparison.OrdinalIgnoreCase) || name.Contains("lm_head", StringComparison.Ordinal);
+
+    private static void TensorFindings(ModelReport report, ScanOptions o)
+    {
+        int fullyZero = 0;
+        foreach (var t in report.Tensors)
+        {
+            if (t.Missing || t.BytesRead == 0) continue;
+            string sampledNote = t.Sampled ? " (in the sampled part)" : "";
+            if (t.NaNCount > 0 || t.InfCount > 0)
+            {
+                var parts = new List<string>();
+                if (t.NaNCount > 0) parts.Add($"{t.NaNCount:N0} NaN");
+                if (t.InfCount > 0) parts.Add($"{t.InfCount:N0} infinite");
+                report.Add(Severity.Bad, "nan-inf", $"Has {string.Join(" and ", parts)} weight values{sampledNote}. A model with these gives garbage or crashes. Re-download it.", t.Name, t.File);
+            }
+            else if (t.ScaleNaNOrInf > 0)
+            {
+                report.Add(Severity.Bad, "bad-scale", $"{t.ScaleNaNOrInf:N0} quant block(s){sampledNote} have a NaN or infinite scale, which breaks every weight in those blocks. Re-download it.", t.Name, t.File);
+            }
+
+            ulong elems = 1; int bigDims = 0;
+            foreach (var d in t.Dims) { elems *= Math.Max(1UL, d); if (d > 1) bigDims++; }
+            bool eligible = bigDims >= 2 && (long)elems >= o.MinElementsForOutlier;
+            if (eligible)
+            {
+                bool scaleBased = t.Depth == CheckDepth.ScalesOnly;
+                double ratio = scaleBased ? t.ScaleOutlierRatio : t.OutlierRatio;
+                string what = scaleBased ? "block scale" : "weight";
+                if (ratio >= o.WarnRatio)
+                {
+                    var sev = ratio >= o.BadRatio ? Severity.Bad : Severity.Warning;
+                    report.Add(sev, "outlier",
+                        $"Largest {what} {t.MaxAbs.ToString("G4", CultureInfo.InvariantCulture)} is {ratio:N0}x the typical size {t.MedianAbs.ToString("G3", CultureInfo.InvariantCulture)}{sampledNote}. " +
+                        (sev == Severity.Bad ? "That is far outside anything a trained model holds, so the data is almost certainly damaged." : "That is unusual and can mean damage; compare with another copy if answers look wrong."),
+                        t.Name, t.File);
+                }
+            }
+
+            if (t.BlocksChecked > 0 && (long)elems >= 4096)
+            {
+                if (t.ZeroBlocks == t.BlocksChecked)
+                {
+                    fullyZero++;
+                    report.Add(Severity.Warning, "zero-tensor", $"Every block{sampledNote} is zero. Real weights are almost never all zero.", t.Name, t.File);
+                }
+                else if (!IsEmbeddingLike(t.Name) && (double)t.ZeroBlocks / t.BlocksChecked >= o.ZeroBlockWarnFraction)
+                {
+                    report.Add(Severity.Warning, "zero-blocks", $"{100.0 * t.ZeroBlocks / t.BlocksChecked:F0}% of its blocks{sampledNote} are all zero. That often means part of the file was never written.", t.Name, t.File);
+                }
+            }
+        }
+        if (fullyZero >= o.FullyZeroTensorsBad)
+            report.Add(Severity.Bad, "zero-tensors", $"{fullyZero} tensors are entirely zero. Large parts of the model are missing. Re-download it.");
+    }
+
+    private static void CheckDuplicates(ModelReport report)
+    {
+        foreach (var grp in report.Tensors.GroupBy(t => t.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
+            report.Add(Severity.Bad, "duplicate", $"This tensor name appears {grp.Count()} times. Loaders will refuse the model.", grp.Key);
+    }
+
+    private static long? AsLong(object? v) => v switch
+    {
+        byte b => b, sbyte sb => sb, ushort us => us, short s => s, uint ui => ui, int i => i, ulong ul => (long)ul, long l => l, _ => null,
+    };
+
+    private static void CheckSplitSet(ModelReport report, List<(string Path, GgufFile? Header)> headers, SplitSet.SplitName split)
+    {
+        long totalTensors = 0;
+        foreach (var (p, g) in headers)
+        {
+            if (g is null) continue;
+            var fileName = Path.GetFileName(p);
+            var sn = SplitSet.Parse(fileName)!;
+            totalTensors += g.Tensors.Count;
+            g.Metadata.TryGetValue("split.no", out var no);
+            g.Metadata.TryGetValue("split.count", out var cnt);
+            if (no is null || cnt is null)
+            {
+                report.Add(Severity.Warning, "split-meta", "This part has no split.no / split.count metadata, so the set cannot be cross-checked.", file: fileName);
+                continue;
+            }
+            if (AsLong(no) != sn.Number - 1)
+                report.Add(Severity.Bad, "split-order", $"Its metadata says it is part {AsLong(no) + 1}, but the file name says part {sn.Number}. Parts may be mixed up from different downloads.", file: fileName);
+            if (AsLong(cnt) != split.Count)
+                report.Add(Severity.Bad, "split-count", $"Its metadata says the set has {AsLong(cnt)} parts, but the file names say {split.Count}. Parts may come from different downloads.", file: fileName);
+        }
+        var first = headers.FirstOrDefault(h => h.Header is not null).Header;
+        if (first is not null && first.Metadata.TryGetValue("split.tensors.count", out var tc) && AsLong(tc) is long expectedTensors
+            && headers.Count == split.Count && headers.All(h => h.Header is not null) && expectedTensors != totalTensors)
+            report.Add(Severity.Bad, "split-tensors", $"The set should hold {expectedTensors} tensors but its parts hold {totalTensors}. Parts may come from different downloads.");
+    }
+
+    private static void LabelCheck(ModelReport report, GgufFile? first, string fileStem)
+    {
+        var weights = report.Tensors.Where(t => t.Bytes is not null && t.Dims.Count(d => d > 1) >= 2).ToList();
+        long totalBytes = weights.Sum(t => t.Bytes!.Value);
+        double totalElems = report.Tensors.Where(t => t.Bytes is not null).Sum(t => t.Dims.Aggregate(1.0, (a, d) => a * d));
+        long allBytes = report.Tensors.Where(t => t.Bytes is not null).Sum(t => t.Bytes!.Value);
+        if (totalElems > 0) report.Info["bits_per_weight"] = (allBytes * 8.0 / totalElems).ToString("F2", CultureInfo.InvariantCulture);
+        if (totalBytes > 0)
+        {
+            var mix = weights.GroupBy(t => t.Type).Select(g => (Type: g.Key, Share: (double)g.Sum(t => t.Bytes!.Value) / totalBytes))
+                .OrderByDescending(x => x.Share).ToList();
+            report.Info["type_mix"] = string.Join(", ", mix.Select(m => $"{m.Type} {m.Share * 100:F0}%"));
+
+            string? metaLabel = null;
+            if (first is not null && first.Metadata.TryGetValue("general.file_type", out var ft) && AsLong(ft) is long ftId)
+                metaLabel = Labels.FromFileType((int)ftId) ?? $"file_type {ftId}";
+            var nameLabel = Labels.FromFileName(fileStem);
+            if (metaLabel is not null) report.Info["label_metadata"] = metaLabel;
+            if (nameLabel is not null) report.Info["label_filename"] = nameLabel;
+
+            if (metaLabel is not null && nameLabel is not null && Labels.PrimaryTypes(metaLabel) is not null
+                && !metaLabel.StartsWith(nameLabel, StringComparison.OrdinalIgnoreCase) && !nameLabel.StartsWith(metaLabel, StringComparison.OrdinalIgnoreCase))
+                report.Add(Severity.Warning, "label-mismatch", $"The file name says {nameLabel}, but the file's own metadata says {metaLabel}. It may have been renamed or mislabeled.");
+
+            var label = metaLabel ?? nameLabel;
+            var prim = label is null ? null : Labels.PrimaryTypes(label);
+            if (prim is not null)
+            {
+                var primNames = prim.Select(GgmlTypes.NameOf).ToHashSet(StringComparer.Ordinal);
+                double share = mix.Where(m => primNames.Contains(m.Type)).Sum(m => m.Share);
+                if (share < 0.10)
+                    report.Add(Severity.Warning, "label-actual", $"It is labeled {label}, but only {share * 100:F0}% of its weight data is {string.Join("/", primNames)}; most is {mix[0].Type} ({mix[0].Share * 100:F0}%). The label does not match what is inside.");
+            }
+        }
+    }
+
+    private static void Coverage(ModelReport report, ScanMode mode)
+    {
+        var live = report.Tensors.Where(t => !t.Missing).ToList();
+        int v = live.Count(t => t.Depth == CheckDepth.Values), s = live.Count(t => t.Depth == CheckDepth.ScalesOnly), n = live.Count(t => t.Depth == CheckDepth.NotChecked);
+        report.Info["coverage"] = $"{v} tensors value-checked, {s} scale-checked, {n} layout-only";
+        if (s > 0)
+            report.Add(Severity.Info, "coverage-scales", $"{s} tensor(s) use types this tool checks by block scale only ({string.Join(", ", live.Where(t => t.Depth == CheckDepth.ScalesOnly).Select(t => t.Type).Distinct())}).");
+        if (n > 0)
+            report.Add(Severity.Info, "coverage-layout", $"{n} tensor(s) use types whose values are not checked, only their layout ({string.Join(", ", live.Where(t => t.Depth == CheckDepth.NotChecked).Select(t => t.Type).Distinct())}).");
+        if (mode == ScanMode.Quick && live.Any(t => t.Sampled))
+            report.Add(Severity.Info, "quick", $"Quick mode read {Fmt.Bytes(report.BytesRead)} of {Fmt.Bytes(report.TotalBytes)} in sampled windows plus every structural check. Use --full to read every byte.");
+    }
+}
+
+/// <summary>Formatting helpers.</summary>
+public static class Fmt
+{
+    public static string Bytes(long b)
+    {
+        string[] u = { "B", "KB", "MB", "GB", "TB" };
+        double v = b; int i = 0;
+        while (v >= 1024 && i < u.Length - 1) { v /= 1024; i++; }
+        return i == 0 ? $"{b} B" : v.ToString(v >= 100 ? "F0" : "F1", CultureInfo.InvariantCulture) + " " + u[i];
+    }
+}

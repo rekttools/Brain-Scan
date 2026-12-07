@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+publish/
+releases/
+_build_logs/
+*.user
+.vs/
+# NuGet cache kept inside the project
+source/packages-cache/
+# Vault notes stay local, not in the public repo
+/00-overview.md
+/HANDOFF.md
+/plans/
+/tasks/
+/dev-logs/
+/Pending Issues/
+# Model files: only tiny synthetic fixtures are allowed
+*.gguf
+!test/fixtures/*.gguf
+test/_tmp/

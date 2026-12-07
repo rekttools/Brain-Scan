@@ -1,0 +1,257 @@
+using System.Globalization;
+using GgufHealthCheck.Core;
+
+namespace GgufHealthCheck.Cli;
+
+/// <summary>Command-line front end. Exit codes: 0 Good, 1 Warning, 2 Bad, 3 error.</summary>
+public static class CliApp
+{
+    public const int ExitGood = 0, ExitWarning = 1, ExitBad = 2, ExitError = 3;
+    public static string ToolVersion => "gguf-health " + (typeof(CliApp).Assembly.GetName().Version?.ToString(3) ?? "0.0.0");
+
+    public const string Help = """
+gguf-health - read-only health check for GGUF model files
+
+Usage:
+  gguf-health [options] <file-or-folder> [more files or folders]
+
+Scan:
+  --quick              Sampled scan plus every structural check (default).
+  --full               Read and check every byte.
+  -r, --recursive      Also scan sub-folders (folders are NOT recursive by default).
+  --no-split           Do not look for the other parts of split models (-00001-of-0000N).
+  --warn-ratio N       Outlier ratio for a Warning (default 1000).
+  --bad-ratio N        Outlier ratio for Bad (default 100000).
+  --threads N          Parallel tensor readers (default: half the CPU cores).
+
+Integrity:
+  --sha256             Also compute each file's SHA-256 (checks Ollama 'sha256-...' blob names).
+  --expect-sha256 HEX  Compare a single file against a known SHA-256.
+  --manifest FILE      Write a per-tensor SHA-256 manifest (forces --full).
+  --verify FILE        Check the model against a manifest (forces --full).
+  --compare MODEL      Compare against a known-good copy of the same model (forces --full).
+
+Output:
+  --json               JSON on stdout instead of the table.
+  --tensors            With --json: include per-tensor statistics.
+  --details            Show the top tensors by outlier ratio.
+  --report FILE        Also save a report (.md or .json) to FILE.
+  --force              Allow --report/--manifest to replace an existing file.
+  -q, --quiet          One line per model.
+  --version, -h, --help
+
+Exit codes: 0 Good, 1 Warning, 2 Bad, 3 error.
+Model files are only ever opened for reading. Output files are never written into a model's folder.
+""";
+
+    private sealed class Args
+    {
+        public List<string> Paths { get; } = new();
+        public ScanOptions Scan { get; } = new();
+        public bool Recursive, Json, Tensors, Details, Quiet, Force, Help, Version;
+        public string? Report, Manifest, Verify, Compare;
+    }
+
+    public static int Run(string[] argv, TextWriter stdout, TextWriter stderr, CancellationToken ct = default)
+    {
+        Args a;
+        try { a = Parse(argv); }
+        catch (ArgumentException ex) { stderr.WriteLine("error: " + ex.Message); stderr.WriteLine("Run 'gguf-health --help' for usage."); return ExitError; }
+
+        if (a.Help) { stdout.Write(Help); return ExitGood; }
+        if (a.Version) { stdout.WriteLine(ToolVersion); return ExitGood; }
+        if (a.Paths.Count == 0) { stderr.WriteLine("error: give a GGUF file or a folder to scan."); stderr.WriteLine("Run 'gguf-health --help' for usage."); return ExitError; }
+
+        List<string> files;
+        try { files = CollectFiles(a.Paths, a.Recursive, a.Scan.FollowSplits); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+        { stderr.WriteLine("error: " + ex.Message); return ExitError; }
+        if (files.Count == 0) { stderr.WriteLine("error: no GGUF files found."); return ExitError; }
+
+        bool single = files.Count == 1;
+        if ((a.Manifest ?? a.Verify ?? a.Compare) is not null && !single)
+        { stderr.WriteLine("error: --manifest, --verify and --compare work on one model at a time."); return ExitError; }
+        if (a.Scan.ExpectedSha256 is not null && !single)
+        { stderr.WriteLine("error: --expect-sha256 works on one file at a time."); return ExitError; }
+        if ((a.Manifest ?? a.Verify ?? a.Compare) is not null) { a.Scan.HashTensors = true; a.Scan.Mode = ScanMode.Full; }
+
+        // Output safety: never next to a model, never onto a model, no silent overwrite.
+        var modelPaths = new List<string>(files);
+        if (a.Compare is not null) modelPaths.Add(Path.GetFullPath(a.Compare));
+        foreach (var outPath in new[] { a.Report, a.Manifest }.Where(p => p is not null))
+        {
+            var problem = OutputGuard.Check(outPath!, modelPaths, a.Force);
+            if (problem is not null) { stderr.WriteLine("error: " + problem); return ExitError; }
+        }
+
+        var reports = new List<ModelReport>();
+        bool hadError = false;
+        bool live = !a.Quiet && !a.Json && !Console.IsErrorRedirected && ReferenceEquals(stderr, Console.Error);
+        for (int i = 0; i < files.Count; i++)
+        {
+            var f = files[i];
+            if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning {Path.GetFileName(f)} ({i + 1}/{files.Count})...");
+            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => stderr.Write($"\r  {p.File}: {p.TensorsDone}/{p.TensorsTotal} tensors, {Fmt.Bytes(p.BytesRead)} read   ")) : null;
+            try
+            {
+                var r = HealthScanner.Scan(f, a.Scan, prog, ct);
+                if (live) stderr.WriteLine();
+                if (a.Verify is not null) Integrity.Verify(r, Integrity.ReadManifest(a.Verify));
+                if (a.Compare is not null)
+                {
+                    if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning reference {Path.GetFileName(a.Compare)}...");
+                    var reference = HealthScanner.Scan(a.Compare, a.Scan, null, ct);
+                    Integrity.Compare(r, reference);
+                }
+                reports.Add(r);
+            }
+            catch (OperationCanceledException) { stderr.WriteLine("Cancelled."); return ExitError; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                if (live) stderr.WriteLine();
+                stderr.WriteLine($"error: {Path.GetFileName(f)}: {ex.Message}");
+                hadError = true;
+            }
+        }
+
+        if (a.Json) stdout.WriteLine(ReportWriter.Json(reports, ToolVersion, a.Tensors));
+        else if (a.Quiet) foreach (var r in reports) stdout.WriteLine($"{ReportWriter.VerdictWord(r.Verdict),-7} {r.DisplayName}");
+        else stdout.Write(ReportWriter.Text(reports, a.Details));
+
+        try
+        {
+            if (a.Report is not null)
+            {
+                bool json = a.Report.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+                File.WriteAllText(Path.GetFullPath(a.Report), json ? ReportWriter.Json(reports, ToolVersion, true) : ReportWriter.Markdown(reports, ToolVersion));
+                if (!a.Quiet && !a.Json) stderr.WriteLine($"Report saved: {a.Report}");
+            }
+            if (a.Manifest is not null && reports.Count == 1)
+            {
+                var m = Integrity.BuildManifest(reports[0], ToolVersion);
+                using (var fs = new FileStream(Path.GetFullPath(a.Manifest), FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var jw = new System.Text.Json.Utf8JsonWriter(fs, new System.Text.Json.JsonWriterOptions { Indented = true }))
+                    m.WriteTo(jw);
+                if (!a.Quiet && !a.Json) stderr.WriteLine($"Manifest saved: {a.Manifest}");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        { stderr.WriteLine("error: could not save output: " + ex.Message); return ExitError; }
+
+        if (hadError) return ExitError;
+        var worst = reports.Count == 0 ? Verdict.Good : reports.Max(r => r.Verdict);
+        return worst switch { Verdict.Good => ExitGood, Verdict.Warning => ExitWarning, _ => ExitBad };
+    }
+
+    private sealed class SyncProgress : IProgress<ScanProgress>
+    {
+        private readonly Action<ScanProgress> _a; private readonly object _lock = new(); private long _last;
+        public SyncProgress(Action<ScanProgress> a) => _a = a;
+        public void Report(ScanProgress p)
+        {
+            long now = Environment.TickCount64;
+            lock (_lock) { if (now - _last < 200 && p.TensorsDone < p.TensorsTotal) return; _last = now; _a(p); }
+        }
+    }
+
+    private static Args Parse(string[] argv)
+    {
+        var a = new Args();
+        for (int i = 0; i < argv.Length; i++)
+        {
+            string s = argv[i];
+            string Next() => i + 1 < argv.Length ? argv[++i] : throw new ArgumentException($"{s} needs a value.");
+            double Num() => double.TryParse(Next(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : throw new ArgumentException($"{s} needs a positive number.");
+            switch (s)
+            {
+                case "--quick": a.Scan.Mode = ScanMode.Quick; break;
+                case "--full": a.Scan.Mode = ScanMode.Full; break;
+                case "-r": case "--recursive": a.Recursive = true; break;
+                case "--no-split": a.Scan.FollowSplits = false; break;
+                case "--warn-ratio": a.Scan.WarnRatio = Num(); break;
+                case "--bad-ratio": a.Scan.BadRatio = Num(); break;
+                case "--threads": a.Scan.MaxParallelism = (int)Math.Clamp(Num(), 1, 256); break;
+                case "--sha256": a.Scan.HashFiles = true; break;
+                case "--expect-sha256":
+                    var h = Next().Trim();
+                    if (h.Length != 64 || !h.All(Uri.IsHexDigit)) throw new ArgumentException("--expect-sha256 needs a 64-character hex SHA-256.");
+                    a.Scan.ExpectedSha256 = h.ToLowerInvariant(); break;
+                case "--manifest": a.Manifest = Next(); break;
+                case "--verify": a.Verify = Next(); break;
+                case "--compare": a.Compare = Next(); break;
+                case "--json": a.Json = true; break;
+                case "--tensors": a.Tensors = true; break;
+                case "--details": a.Details = true; break;
+                case "--report": a.Report = Next(); break;
+                case "--force": a.Force = true; break;
+                case "-q": case "--quiet": a.Quiet = true; break;
+                case "-h": case "--help": case "/?": a.Help = true; break;
+                case "--version": a.Version = true; break;
+                case "--": while (i + 1 < argv.Length) a.Paths.Add(argv[++i]); break;
+                default:
+                    if (s.StartsWith("--", StringComparison.Ordinal) || (s.StartsWith('-') && s.Length > 1 && !File.Exists(s) && !Directory.Exists(s)))
+                        throw new ArgumentException($"unknown option {s}");
+                    a.Paths.Add(s); break;
+            }
+        }
+        if (a.Scan.WarnRatio > a.Scan.BadRatio) throw new ArgumentException("--warn-ratio must not be above --bad-ratio.");
+        return a;
+    }
+
+    /// <summary>Expands files and folders into one entry per model (split sets collapse to their first part).</summary>
+    public static List<string> CollectFiles(IEnumerable<string> inputs, bool recursive, bool followSplits)
+    {
+        var found = new List<string>();
+        foreach (var input in inputs)
+        {
+            var full = Path.GetFullPath(input);
+            if (Directory.Exists(full))
+            {
+                var eo = new EnumerationOptions
+                {
+                    RecurseSubdirectories = recursive, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive,
+                    AttributesToSkip = recursive ? FileAttributes.ReparsePoint : 0,
+                };
+                foreach (var f in Directory.EnumerateFiles(full, "*", eo))
+                {
+                    if (f.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) found.Add(f);
+                    else if (Path.GetFileName(f).StartsWith("sha256", StringComparison.OrdinalIgnoreCase) && HealthScanner.LooksLikeGguf(f)) found.Add(f);
+                    else if (!Path.HasExtension(f) && HealthScanner.LooksLikeGguf(f)) found.Add(f);
+                }
+            }
+            else if (File.Exists(full)) found.Add(full);
+            else throw new FileNotFoundException($"Not found: {input}");
+        }
+
+        var result = new List<string>();
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var f in found.OrderBy(f => f, StringComparer.Ordinal))
+        {
+            var key = followSplits ? SplitSet.GroupKey(f) : f;
+            if (seen.Add(key)) result.Add(f);
+        }
+        return result;
+    }
+}
+
+/// <summary>Rules for where output files may go.</summary>
+public static class OutputGuard
+{
+    public static string? Check(string outPath, IEnumerable<string> modelPaths, bool force)
+    {
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var outFull = Path.GetFullPath(outPath);
+        var outDir = Path.GetDirectoryName(outFull) ?? "";
+        foreach (var m in modelPaths)
+        {
+            var mf = Path.GetFullPath(m);
+            if (string.Equals(mf, outFull, cmp)) return $"refusing to write over a model file: {outPath}";
+            var md = Directory.Exists(mf) ? mf : Path.GetDirectoryName(mf) ?? "";
+            if (string.Equals(Path.TrimEndingDirectorySeparator(md), Path.TrimEndingDirectorySeparator(outDir), cmp))
+                return $"refusing to write {Path.GetFileName(outFull)} into a model folder. Save it somewhere else.";
+        }
+        if (!Directory.Exists(outDir)) return $"output folder does not exist: {outDir}";
+        if (File.Exists(outFull) && !force) return $"{outPath} already exists (use --force to replace it).";
+        return null;
+    }
+}
