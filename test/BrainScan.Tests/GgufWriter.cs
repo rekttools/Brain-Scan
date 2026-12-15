@@ -19,7 +19,13 @@ public sealed class GgufWriter
     public GgufWriter U32(string k, uint v) { Kv.Add((k, GgufValueType.UInt32, v)); return this; }
     public GgufWriter U16(string k, ushort v) { Kv.Add((k, GgufValueType.UInt16, v)); return this; }
     public GgufWriter I32(string k, int v) { Kv.Add((k, GgufValueType.Int32, v)); return this; }
+    public GgufWriter U64(string k, ulong v) { Kv.Add((k, GgufValueType.UInt64, v)); return this; }
+    public GgufWriter I64(string k, long v) { Kv.Add((k, GgufValueType.Int64, v)); return this; }
+    public GgufWriter F32(string k, float v) { Kv.Add((k, GgufValueType.Float32, v)); return this; }
+    public GgufWriter F64(string k, double v) { Kv.Add((k, GgufValueType.Float64, v)); return this; }
+    public GgufWriter Bool(string k, bool v) { Kv.Add((k, GgufValueType.Bool, v)); return this; }
     public GgufWriter StrArray(string k, string[] v) { Kv.Add((k, GgufValueType.Array, v)); return this; }
+    public GgufWriter I32Array(string k, int[] v) { Kv.Add((k, GgufValueType.Array, v)); return this; }
     public GgufWriter Add(string name, int type, ulong[] dims, byte[] data, ulong? offset = null) { Tensors.Add(new(name, type, dims, data, offset)); return this; }
 
     public byte[] Build()
@@ -42,10 +48,23 @@ public sealed class GgufWriter
                 case GgufValueType.UInt32: w.Write((uint)v); break;
                 case GgufValueType.UInt16: w.Write((ushort)v); break;
                 case GgufValueType.Int32: w.Write((int)v); break;
+                case GgufValueType.UInt64: w.Write((ulong)v); break;
+                case GgufValueType.Int64: w.Write((long)v); break;
+                case GgufValueType.Float32: w.Write((float)v); break;
+                case GgufValueType.Float64: w.Write((double)v); break;
+                case GgufValueType.Bool: w.Write((byte)((bool)v ? 1 : 0)); break;
                 case GgufValueType.Array:
-                    var arr = (string[])v;
-                    w.Write((uint)GgufValueType.String); w.Write((ulong)arr.Length);
-                    foreach (var s in arr) WStr(w, s);
+                    if (v is string[] arr)
+                    {
+                        w.Write((uint)GgufValueType.String); w.Write((ulong)arr.Length);
+                        foreach (var s in arr) WStr(w, s);
+                    }
+                    else if (v is int[] ints)
+                    {
+                        w.Write((uint)GgufValueType.Int32); w.Write((ulong)ints.Length);
+                        foreach (var n in ints) w.Write(n);
+                    }
+                    else throw new NotSupportedException();
                     break;
                 default: throw new NotSupportedException();
             }

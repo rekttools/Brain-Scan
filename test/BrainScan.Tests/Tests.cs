@@ -5,7 +5,7 @@ using BrainScan.Core;
 
 namespace BrainScan.Tests;
 
-public static class Tests
+public static partial class Tests
 {
     // ---------- helpers ----------
     private static string TmpRoot
