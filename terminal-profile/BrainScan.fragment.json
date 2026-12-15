@@ -9,7 +9,7 @@
       "icon": "{{ICON}}",
       "tabTitle": "Brain Scan",
       "suppressApplicationTitle": true,
-      "font": { "face": "VT323", "size": 14 },
+      "font": { "face": "VT323", "size": 14, "features": { "liga": 0, "calt": 0, "clig": 0, "dlig": 0 } },
       "colorScheme": "Brain Scan",
       "cursorShape": "filledBox",
       "padding": "8",

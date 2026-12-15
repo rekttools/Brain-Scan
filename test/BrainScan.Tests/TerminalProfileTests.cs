@@ -31,6 +31,20 @@ public static partial class Tests
         True(doc.RootElement.GetProperty("schemes").EnumerateArray().Any(s => s.GetProperty("name").GetString() == scheme), "colour scheme is defined in the fragment");
     }
 
+    public static void TerminalProfile_FontLigaturesAreTurnedOff()
+    {
+        // VT323 has an "fi" ligature that is one cell wide and shows "fi le" with a gap in a terminal grid.
+        var text = File.ReadAllText(Path.Combine(ProfileDir(), "BrainScan.fragment.json"));
+        using var doc = JsonDocument.Parse(text);
+        var font = doc.RootElement.GetProperty("profiles")[0].GetProperty("font");
+        Eq("VT323", font.GetProperty("face").GetString(), "font face");
+        var features = font.GetProperty("features");
+        foreach (var tag in new[] { "liga", "calt", "clig", "dlig" })
+            Eq(0, features.GetProperty(tag).GetInt32(), "font feature " + tag + " is off");
+        var install = File.ReadAllText(Path.Combine(ProfileDir(), "install.ps1"));
+        True(install.Contains("font.features", StringComparison.Ordinal), "installer checks the written fragment keeps the features off");
+    }
+
     public static void TerminalProfile_FontAndLicenseAreBundled()
     {
         var fonts = Path.Combine(ProfileDir(), "fonts");

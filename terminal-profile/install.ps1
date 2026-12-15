@@ -78,6 +78,9 @@ $json = (Get-Content -LiteralPath $fragSrc -Raw -Encoding UTF8).
     Replace('{{START}}', (JsonText $startDst)).Replace('{{DIR}}', (JsonText $InstallDir)).Replace('{{ICON}}', (JsonText $iconDst))
 $check = $json | ConvertFrom-Json   # stops here if the result is not valid JSON
 if ($check.profiles[0].font.face -ne 'VT323') { throw 'Fragment check failed: font is not VT323.' }
+foreach ($tag in 'liga', 'calt', 'clig', 'dlig') {
+    if ($check.profiles[0].font.features.$tag -ne 0) { throw "Fragment check failed: font.features.$tag must be 0 (turns the VT323 ligatures off)." }
+}
 [IO.File]::WriteAllText($jsonDst, $json, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "  fragment: $jsonDst"
 
