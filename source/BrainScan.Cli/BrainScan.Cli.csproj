@@ -18,6 +18,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../BrainScan.Core/BrainScan.Core.csproj" />
+    <ProjectReference Include="../RektTools.Banner/RektTools.Banner.csproj" />
     <InternalsVisibleTo Include="BrainScan.Tests" />
   </ItemGroup>
 </Project>

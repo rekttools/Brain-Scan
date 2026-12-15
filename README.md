@@ -94,6 +94,12 @@ brainscan --json --tensors model.gguf > report.json     # for scripts and CI
 
 Progress and status lines go to stderr; results go to stdout, so `--json` output is always clean.
 
+### Startup banner
+
+On an interactive terminal, `brainscan` starts with the rekt.tools skull and a two-line pixel wordmark, then the version line. It is never printed with `--json`, `-q`/`--quiet`, or when output is piped or redirected. `NO_COLOR` (any value) or `TERM=dumb` gives a plain one-color banner. Add `--no-banner` to turn it off.
+
+The banner lives in its own small library, `source/RektTools.Banner` (MIT), so other rekt.tools command-line tools can show the same banner by passing their own name: `RektBanner.TryWriteToConsole("tool name", "version line", machineOutput)`.
+
 ### Exit codes
 
 | Code | Meaning |
