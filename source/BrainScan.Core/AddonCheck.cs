@@ -28,7 +28,7 @@ internal static class AddonCheck
         }
 
         acc.Data("source", source);
-        acc.Detail("Add-on from " + source + ": " + Path.GetFileName(path) + ".");
+        acc.Detail("Add-on from " + source + ": " + ctx.Label(path) + ".");
         if (!File.Exists(path))
         {
             acc.Raise(CheckStatus.Warning, "The image add-on file was not found.",

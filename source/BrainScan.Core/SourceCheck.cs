@@ -116,13 +116,14 @@ internal static class SourceCheck
                 {
                     Path = file.Path,
                     FileName = Path.GetFileName(file.Path),
+                    ModelNames = ctx.Model.Health.IsOllamaBlob ? ctx.Model.Health.ModelNames.ToList() : new List<string>(),
                     Size = file.Length,
                     LastWriteUtc = write,
                     Sha256 = file.Sha256,
                     FirstSeenUtc = now,
                     LastCheckedUtc = now,
                 });
-                acc.Detail(Path.GetFileName(file.Path) + " SHA-256 " + file.Sha256);
+                acc.Detail(ctx.Label(file.Path) + " SHA-256 " + file.Sha256);
             }
             else
             {
@@ -130,13 +131,14 @@ internal static class SourceCheck
                 if (!string.Equals(existing.Sha256, file.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     changed = true;
-                    acc.Detail(Path.GetFileName(file.Path) + " changed. Was " + existing.Sha256 + ", now " + file.Sha256 + ".");
+                    acc.Detail(ctx.Label(file.Path) + " changed. Was " + existing.Sha256 + ", now " + file.Sha256 + ".");
                     existing.Sha256 = file.Sha256;
                 }
                 existing.Size = file.Length;
                 existing.LastWriteUtc = write;
                 existing.LastCheckedUtc = now;
                 existing.FileName = Path.GetFileName(file.Path);
+                existing.ModelNames = ctx.Model.Health.IsOllamaBlob ? ctx.Model.Health.ModelNames.ToList() : new List<string>();
             }
         }
         if (!any)

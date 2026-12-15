@@ -148,8 +148,8 @@ WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any m
 - Models from the default registry and `library` namespace show the short name, `qwen3.5:9b-q8_0`. Anything else shows its full path.
 - A blob used by several tags lists them all, separated by commas. A projector (image add-on) blob shows the model it belongs to.
 - A blob that no manifest lists shows `(not in any manifest)`.
-- The names appear in the progress lines, the per-model header (with the blob file name beside them), the summary table, `--quiet` lines and saved reports.
-- `--json` adds a `model_names` array to every model (empty for ordinary files) and, for Ollama blobs, `in_ollama_manifest`.
+- The names appear everywhere Brain Scan names a model: the progress lines, the per-model header (with the blob file name beside them), the summary table, `--quiet` lines, findings and hash lines, `--compare` / `--verify` / `--manifest` / `--expect-sha256` output, error messages, and saved reports. `brainscan check` (by blob path or `--ollama NAME:TAG`) shows them in its header, the add-on and source sections, `--json` and `--report`. The ledger file keeps the names too (`model_names`).
+- `--json` (scan and check) adds a `model_names` array to every model (empty for ordinary files) and, for Ollama blobs, `in_ollama_manifest`. `--manifest` files get `model_names` as well.
 - This is read-only: manifests are only read, and nothing is ever written in the Ollama folder.
 
 ### Startup banner

@@ -53,6 +53,9 @@ public static class HealthScanner
 
         var mode = options.HashTensors ? ScanMode.Full : options.Mode;
         var report = new ModelReport { Path = full, Mode = mode };
+        // An Ollama blob (sha256-HEX in a blobs folder) is named from the manifests next to it.
+        var blobNames = (options.NameIndex ?? new OllamaNameIndex()).Lookup(full);
+        if (blobNames is not null) report.SetOllamaNames(blobNames);
 
         var shards = new List<string> { full };
         var split = options.FollowSplits ? SplitSet.Parse(Path.GetFileName(full)) : null;

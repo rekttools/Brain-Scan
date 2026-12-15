@@ -20,7 +20,7 @@ public static class CheckReportWriter
     public static string Text(ModelCheckReport report, bool details, bool showTemplate)
     {
         var sb = new StringBuilder();
-        sb.Append("Brain Scan check: ").AppendLine(report.Health.DisplayName);
+        sb.Append("Brain Scan check: ").AppendLine(report.Health.FullLabel);
         sb.Append("Overall: ").Append(Word(report.Overall));
         int n = report.ProblemCount;
         if (n == 1) sb.Append(" (1 thing to look at)");
@@ -54,7 +54,7 @@ public static class CheckReportWriter
         var sb = new StringBuilder();
         sb.AppendLine("# Brain Scan check");
         sb.AppendLine();
-        sb.Append("Tool: ").Append(toolVersion).Append(". Model: ").AppendLine(report.Health.DisplayName);
+        sb.Append("Tool: ").Append(toolVersion).Append(". Model: ").AppendLine(report.Health.FullLabel);
         sb.Append("Overall: ").AppendLine(Word(report.Overall));
         sb.AppendLine();
         sb.Append("- **File health** (").Append(Word(HealthStatus(report.Health))).Append("): ").AppendLine(HealthReason(report.Health));
@@ -93,6 +93,10 @@ public static class CheckReportWriter
             w.WriteStartObject();
             w.WriteString("tool", toolVersion);
             w.WriteString("name", report.Health.DisplayName);
+            w.WriteStartArray("model_names");
+            foreach (var mn in report.Health.ModelNames) w.WriteStringValue(mn);
+            w.WriteEndArray();
+            if (report.Health.IsOllamaBlob) w.WriteBoolean("in_ollama_manifest", report.Health.ModelNames.Count > 0);
             w.WriteString("overall", Word(report.Overall));
             w.WriteString("notice", report.Notice ?? "");
             w.WriteString("malware_note", MalwareNote);

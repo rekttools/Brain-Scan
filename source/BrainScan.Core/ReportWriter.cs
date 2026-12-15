@@ -27,12 +27,12 @@ public static class ReportWriter
             sb.AppendLine($"== {r.FullLabel}: {VerdictWord(r.Verdict)} ({r.Mode.ToString().ToLowerInvariant()} scan)");
             var problems = r.Ordered.Where(f => f.Severity > Severity.Info).ToList();
             if (problems.Count == 0) sb.AppendLine("   No problems found.");
-            foreach (var f in problems.Take(maxReasons)) sb.AppendLine("   " + Line(f));
+            foreach (var f in problems.Take(maxReasons)) sb.AppendLine("   " + Line(f, r));
             if (problems.Count > maxReasons) sb.AppendLine($"   ...and {problems.Count - maxReasons} more (use --json for all).");
-            foreach (var f in r.Findings.Where(f => f.Severity == Severity.Info)) sb.AppendLine("   " + Line(f));
+            foreach (var f in r.Findings.Where(f => f.Severity == Severity.Info)) sb.AppendLine("   " + Line(f, r));
             foreach (var kv in r.Info) sb.AppendLine($"   {kv.Key}: {kv.Value}");
             if (r.ContentRoot is not null) sb.AppendLine($"   content_root: {r.ContentRoot}");
-            foreach (var f in r.Files.Where(f => f.Sha256 is not null)) sb.AppendLine($"   sha256 {Path.GetFileName(f.Path)}: {f.Sha256}");
+            foreach (var f in r.Files.Where(f => f.Sha256 is not null)) sb.AppendLine($"   sha256 {r.LabelForFile(Path.GetFileName(f.Path))}: {f.Sha256}");
             if (details)
             {
                 sb.AppendLine("   Top tensors by outlier ratio:");
@@ -43,10 +43,10 @@ public static class ReportWriter
         return sb.ToString();
     }
 
-    private static string Line(Finding f)
+    private static string Line(Finding f, ModelReport r)
     {
         string tag = f.Severity switch { Severity.Bad => "BAD ", Severity.Warning => "WARN", _ => "info" };
-        string where = f.Tensor is not null ? f.Tensor + ": " : f.File is not null && f.Severity > Severity.Info ? f.File + ": " : "";
+        string where = f.Tensor is not null ? f.Tensor + ": " : f.File is not null && f.Severity > Severity.Info ? r.LabelForFile(f.File) + ": " : "";
         return $"[{tag}] {where}{f.Message}";
     }
 
@@ -67,7 +67,7 @@ public static class ReportWriter
             sb.AppendLine();
             sb.AppendLine($"## {r.FullLabel}: {VerdictWord(r.Verdict)}");
             sb.AppendLine();
-            foreach (var f in r.Ordered) sb.AppendLine("- " + Line(f));
+            foreach (var f in r.Ordered) sb.AppendLine("- " + Line(f, r));
             foreach (var kv in r.Info) sb.AppendLine($"- {kv.Key}: {kv.Value}");
         }
         return sb.ToString();

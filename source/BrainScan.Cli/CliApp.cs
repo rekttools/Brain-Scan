@@ -133,6 +133,7 @@ What Brain Scan can't check:
         bool hadError = false;
         bool live = !a.Quiet && !a.Json && !Console.IsErrorRedirected && ReferenceEquals(stderr, Console.Error);
         var ollamaNames = new OllamaNameIndex();
+        a.Scan.NameIndex = ollamaNames;
         for (int i = 0; i < files.Count; i++)
         {
             var f = files[i];
@@ -144,12 +145,11 @@ What Brain Scan can't check:
             try
             {
                 var r = HealthScanner.Scan(f, a.Scan, prog, ct);
-                if (blobNames is not null) r.SetOllamaNames(blobNames);
                 if (live) stderr.WriteLine();
                 if (a.Verify is not null) Integrity.Verify(r, Integrity.ReadManifest(a.Verify));
                 if (a.Compare is not null)
                 {
-                    if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning reference {Path.GetFileName(a.Compare)}...");
+                    if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning reference {OllamaNameIndex.FullLabel(a.Compare, ollamaNames.Lookup(a.Compare))}...");
                     var reference = HealthScanner.Scan(a.Compare, a.Scan, null, ct);
                     Integrity.Compare(r, reference);
                 }
@@ -182,7 +182,7 @@ What Brain Scan can't check:
                 using (var fs = new FileStream(Path.GetFullPath(a.Manifest), FileMode.Create, FileAccess.Write, FileShare.None))
                 using (var jw = new System.Text.Json.Utf8JsonWriter(fs, new System.Text.Json.JsonWriterOptions { Indented = true }))
                     m.WriteTo(jw);
-                if (!a.Quiet && !a.Json) stderr.WriteLine($"Manifest saved: {a.Manifest}");
+                if (!a.Quiet && !a.Json) stderr.WriteLine($"Manifest saved: {a.Manifest} (for {reports[0].FullLabel})");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -252,6 +252,7 @@ What Brain Scan can't check:
     /// <summary>Expands files and folders into one entry per model (split sets collapse to their first part).</summary>
     public static List<string> CollectFiles(IEnumerable<string> inputs, bool recursive, bool followSplits)
     {
+        var index = new OllamaNameIndex();
         var found = new List<string>();
         foreach (var input in inputs)
         {
@@ -271,7 +272,7 @@ What Brain Scan can't check:
                 }
             }
             else if (File.Exists(full)) found.Add(full);
-            else throw new FileNotFoundException($"Not found: {input}");
+            else throw new FileNotFoundException($"Not found: {input}" + (index.Lookup(full) is { } names ? " (" + OllamaNameIndex.FullLabel(full, names) + ")" : ""));
         }
 
         var result = new List<string>();
@@ -296,7 +297,11 @@ public static class OutputGuard
         foreach (var m in modelPaths)
         {
             var mf = Path.GetFullPath(m);
-            if (string.Equals(mf, outFull, cmp)) return $"refusing to write over a model file: {outPath}";
+            if (string.Equals(mf, outFull, cmp))
+            {
+                var names = new OllamaNameIndex().Lookup(mf);
+                return $"refusing to write over a model file: {outPath}" + (names is null ? "" : " (" + OllamaNameIndex.FullLabel(mf, names) + ")");
+            }
             var md = Directory.Exists(mf) ? mf : Path.GetDirectoryName(mf) ?? "";
             if (string.Equals(Path.TrimEndingDirectorySeparator(md), Path.TrimEndingDirectorySeparator(outDir), cmp))
                 return $"refusing to write {Path.GetFileName(outFull)} into a model folder. Save it somewhere else.";

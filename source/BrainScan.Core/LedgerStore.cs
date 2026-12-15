@@ -9,6 +9,8 @@ internal static class LedgerStore
     {
         public string Path { get; set; } = "";
         public string FileName { get; set; } = "";
+        /// <summary>For an Ollama blob: the model:tag names that used it the last time it was checked.</summary>
+        public List<string> ModelNames { get; set; } = new();
         public long Size { get; set; }
         public string LastWriteUtc { get; set; } = "";
         public string Sha256 { get; set; } = "";
@@ -50,6 +52,9 @@ internal static class LedgerStore
                 {
                     Path = Str(e, "path"),
                     FileName = Str(e, "file_name"),
+                    ModelNames = e.TryGetProperty("model_names", out var mn) && mn.ValueKind == JsonValueKind.Array
+                        ? mn.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").ToList()
+                        : new List<string>(),
                     Size = e.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var n) ? n : 0,
                     LastWriteUtc = Str(e, "last_write_utc"),
                     Sha256 = Str(e, "sha256"),
@@ -82,6 +87,12 @@ internal static class LedgerStore
                 w.WriteStartObject();
                 w.WriteString("path", e.Path);
                 w.WriteString("file_name", e.FileName);
+                if (e.ModelNames.Count > 0)
+                {
+                    w.WriteStartArray("model_names");
+                    foreach (var name in e.ModelNames) w.WriteStringValue(name);
+                    w.WriteEndArray();
+                }
                 w.WriteNumber("size", e.Size);
                 w.WriteString("last_write_utc", e.LastWriteUtc);
                 w.WriteString("sha256", e.Sha256);

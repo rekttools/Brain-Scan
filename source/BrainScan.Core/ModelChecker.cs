@@ -11,6 +11,7 @@ public static class ModelChecker
         options ??= new CheckOptions();
         options.Scan ??= new ScanOptions();
         options.Scan.HashFiles = true;
+        var nameIndex = options.Scan.NameIndex ??= new OllamaNameIndex();
 
         IHubClient? hub = options.Hub;
         IOllamaClient? ollama = options.Ollama;
@@ -47,12 +48,12 @@ public static class ModelChecker
                 if (string.IsNullOrWhiteSpace(path))
                     throw new ArgumentException("Give a GGUF file, or --ollama NAME.");
                 if (!File.Exists(path))
-                    throw new FileNotFoundException("Not found: " + Path.GetFileName(path));
+                    throw new FileNotFoundException("Not found: " + OllamaNameIndex.FullLabel(path, nameIndex.Lookup(path)));
                 scanPath = path;
             }
 
             progress?.Report("Scanning file health");
-            var health = HealthScanner.Scan(scanPath, options.Scan, progress is null ? null : new ScanBridge(progress), ct);
+            var health = HealthScanner.Scan(scanPath, options.Scan, progress is null ? null : new ScanBridge(progress, OllamaNameIndex.ShortLabel(scanPath, nameIndex.Lookup(scanPath))), ct);
 
             var headers = new List<GgufFile>();
             var meta = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -150,8 +151,9 @@ public static class ModelChecker
     private sealed class ScanBridge : IProgress<ScanProgress>
     {
         private readonly IProgress<string> _progress;
-        public ScanBridge(IProgress<string> progress) => _progress = progress;
+        private readonly string _label;
+        public ScanBridge(IProgress<string> progress, string label) { _progress = progress; _label = label; }
         public void Report(ScanProgress value) =>
-            _progress.Report("Scanning " + value.File + " (" + value.TensorsDone.ToString() + "/" + value.TensorsTotal.ToString() + ")");
+            _progress.Report("Scanning " + _label + " (" + value.TensorsDone.ToString() + "/" + value.TensorsTotal.ToString() + ")");
     }
 }

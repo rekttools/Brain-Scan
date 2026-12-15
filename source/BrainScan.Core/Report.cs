@@ -69,6 +69,9 @@ public sealed class ModelReport
     public string Label => OllamaNameIndex.ShortLabel(Path, NamesOrNull);
     /// <summary>Name for headers and one-line output: the Ollama names plus the file name.</summary>
     public string FullLabel => OllamaNameIndex.FullLabel(Path, NamesOrNull);
+    /// <summary>How to name a file mentioned by a finding: the full label for this report's own Ollama blob, else the file name.</summary>
+    public string LabelForFile(string fileName) =>
+        IsOllamaBlob && string.Equals(fileName, DisplayName, StringComparison.OrdinalIgnoreCase) ? FullLabel : fileName;
     public ScanMode Mode { get; init; }
     public List<FileReport> Files { get; } = new();
     public List<TensorReport> Tensors { get; } = new();
@@ -126,4 +129,6 @@ public sealed class ScanOptions
     public bool FollowSplits { get; set; } = true;
     public int MaxParallelism { get; set; } = Math.Max(1, Environment.ProcessorCount / 2);
     public int SampleTarget { get; set; } = 65_536;
+    /// <summary>Reads Ollama manifests to name sha256 blobs. When null, each scan makes its own.</summary>
+    public OllamaNameIndex? NameIndex { get; set; }
 }

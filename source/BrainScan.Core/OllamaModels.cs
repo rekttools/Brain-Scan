@@ -99,8 +99,10 @@ public static class OllamaModels
                 else if (media == TemplateType) template = path;
                 else if (media == SystemType) system = path;
             }
-            if (weights is null || !File.Exists(weights))
-                throw new FileNotFoundException("Ollama model '" + api + "' has no weight file. The manifest was found, but its model blob is missing.");
+            if (weights is null)
+                throw new FileNotFoundException("Ollama model '" + api + "' has no weight file. The manifest was found, but it lists no model layer.");
+            if (!File.Exists(weights))
+                throw new FileNotFoundException("Ollama model '" + api + "' has no weight file. The manifest was found, but its model blob (" + Path.GetFileName(weights) + ") is missing.");
             return new Resolved
             {
                 WeightsPath = weights,

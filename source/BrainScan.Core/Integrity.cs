@@ -33,6 +33,7 @@ public static class Integrity
             ["version"] = 1,
             ["tool"] = toolVersion,
             ["model"] = r.DisplayName,
+            ["model_names"] = new JsonArray(r.ModelNames.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
             ["content_root"] = r.ContentRoot,
             ["tensor_count"] = r.Tensors.Count,
             ["files"] = files,
@@ -88,7 +89,7 @@ public static class Integrity
         bool sameBuild = r.Tensors.Count > 0 && shared >= r.Tensors.Count / 2;
         if (!sameBuild)
         {
-            r.Findings.Add(new(Severity.Info, "compare-different", $"The reference ({reference.DisplayName}) is a different quant or model, so byte-for-byte comparison is skipped; weight statistics are compared instead."));
+            r.Findings.Add(new(Severity.Info, "compare-different", $"The reference ({reference.FullLabel}) is a different quant or model, so byte-for-byte comparison is skipped; weight statistics are compared instead."));
             foreach (var t in r.Tensors)
             {
                 if (!refMap.TryGetValue(t.Name, out var o)) continue;

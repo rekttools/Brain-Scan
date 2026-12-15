@@ -124,6 +124,13 @@ internal sealed class CheckContext : IDisposable
     public string? BaseNote { get; init; }
     public List<TemplateText> Templates { get; } = new();
 
+    /// <summary>Names a model file for output: for an Ollama blob the model:tag names plus the file name, otherwise the file name.</summary>
+    public string Label(string path)
+    {
+        var index = Options.Scan.NameIndex ??= new OllamaNameIndex();
+        return OllamaNameIndex.FullLabel(path, index.Lookup(path));
+    }
+
     public JsonDocument? ConfigDoc { get; private set; }
     public string? ConfigError { get; private set; }
     private bool _configTried;
