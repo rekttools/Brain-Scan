@@ -39,6 +39,8 @@ Output:
   --report FILE        Also save a report (.md or .json) to FILE.
   --force              Allow --report/--manifest to replace an existing file.
   -q, --quiet          One line per model.
+  Ollama blobs (sha256-... in a blobs folder) are shown with their model:tag names, read from the
+  manifests next to the blobs folder. A blob that no manifest lists shows "(not in any manifest)".
   --version, -h, --help
 
 Exit codes: 0 Good, 1 Warning, 2 Bad, 3 error.
@@ -130,14 +132,19 @@ What Brain Scan can't check:
         var reports = new List<ModelReport>();
         bool hadError = false;
         bool live = !a.Quiet && !a.Json && !Console.IsErrorRedirected && ReferenceEquals(stderr, Console.Error);
+        var ollamaNames = new OllamaNameIndex();
         for (int i = 0; i < files.Count; i++)
         {
             var f = files[i];
-            if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning {Path.GetFileName(f)} ({i + 1}/{files.Count})...");
-            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => stderr.Write($"\r  {p.File}: {p.TensorsDone}/{p.TensorsTotal} tensors, {Fmt.Bytes(p.BytesRead)} read   ")) : null;
+            // Ollama blobs (sha256-HEX in a blobs folder) are shown with the model names from the manifests.
+            var blobNames = ollamaNames.Lookup(f);
+            if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning {OllamaNameIndex.FullLabel(f, blobNames)} ({i + 1}/{files.Count})...");
+            var shortLabel = blobNames is null ? null : OllamaNameIndex.ShortLabel(f, blobNames);
+            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => stderr.Write($"\r  {shortLabel ?? p.File}: {p.TensorsDone}/{p.TensorsTotal} tensors, {Fmt.Bytes(p.BytesRead)} read   ")) : null;
             try
             {
                 var r = HealthScanner.Scan(f, a.Scan, prog, ct);
+                if (blobNames is not null) r.SetOllamaNames(blobNames);
                 if (live) stderr.WriteLine();
                 if (a.Verify is not null) Integrity.Verify(r, Integrity.ReadManifest(a.Verify));
                 if (a.Compare is not null)
@@ -152,13 +159,13 @@ What Brain Scan can't check:
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
             {
                 if (live) stderr.WriteLine();
-                stderr.WriteLine($"error: {Path.GetFileName(f)}: {ex.Message}");
+                stderr.WriteLine($"error: {OllamaNameIndex.FullLabel(f, blobNames)}: {ex.Message}");
                 hadError = true;
             }
         }
 
         if (a.Json) stdout.WriteLine(ReportWriter.Json(reports, ToolVersion, a.Tensors));
-        else if (a.Quiet) foreach (var r in reports) stdout.WriteLine($"{ReportWriter.VerdictWord(r.Verdict),-7} {r.DisplayName}");
+        else if (a.Quiet) foreach (var r in reports) stdout.WriteLine($"{ReportWriter.VerdictWord(r.Verdict),-7} {r.FullLabel}");
         else stdout.Write(ReportWriter.Text(reports, a.Details));
 
         try

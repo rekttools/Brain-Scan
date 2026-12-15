@@ -13,18 +13,18 @@ public static class ReportWriter
     public static string Text(IReadOnlyList<ModelReport> reports, bool details = false, int maxReasons = 12)
     {
         var sb = new StringBuilder();
-        int wName = Math.Max(5, Math.Min(60, reports.Count == 0 ? 5 : reports.Max(r => r.DisplayName.Length)));
+        int wName = Math.Max(5, Math.Min(60, reports.Count == 0 ? 5 : reports.Max(r => r.Label.Length)));
         sb.AppendLine($"{"Verdict",-8}  {"Size",9}  {"Tensors",7}  {"Read",9}  {"Time",7}  {"Model".PadRight(wName)}");
         sb.AppendLine(new string('-', 8 + 2 + 9 + 2 + 7 + 2 + 9 + 2 + 7 + 2 + wName));
         foreach (var r in reports)
         {
-            var name = r.DisplayName.Length > wName ? r.DisplayName[..(wName - 1)] + "~" : r.DisplayName;
+            var name = r.Label.Length > wName ? r.Label[..(wName - 1)] + "~" : r.Label;
             sb.AppendLine($"{VerdictWord(r.Verdict),-8}  {Fmt.Bytes(r.TotalBytes),9}  {r.Tensors.Count,7}  {Fmt.Bytes(r.BytesRead),9}  {r.Elapsed.TotalSeconds,6:F1}s  {name}");
         }
         foreach (var r in reports)
         {
             sb.AppendLine();
-            sb.AppendLine($"== {r.DisplayName}: {VerdictWord(r.Verdict)} ({r.Mode.ToString().ToLowerInvariant()} scan)");
+            sb.AppendLine($"== {r.FullLabel}: {VerdictWord(r.Verdict)} ({r.Mode.ToString().ToLowerInvariant()} scan)");
             var problems = r.Ordered.Where(f => f.Severity > Severity.Info).ToList();
             if (problems.Count == 0) sb.AppendLine("   No problems found.");
             foreach (var f in problems.Take(maxReasons)) sb.AppendLine("   " + Line(f));
@@ -61,11 +61,11 @@ public static class ReportWriter
         sb.AppendLine("| Verdict | Model | Size | Tensors | Mode |");
         sb.AppendLine("|---|---|---|---|---|");
         foreach (var r in reports)
-            sb.AppendLine($"| {VerdictWord(r.Verdict)} | {r.DisplayName} | {Fmt.Bytes(r.TotalBytes)} | {r.Tensors.Count} | {r.Mode} |");
+            sb.AppendLine($"| {VerdictWord(r.Verdict)} | {r.Label} | {Fmt.Bytes(r.TotalBytes)} | {r.Tensors.Count} | {r.Mode} |");
         foreach (var r in reports)
         {
             sb.AppendLine();
-            sb.AppendLine($"## {r.DisplayName}: {VerdictWord(r.Verdict)}");
+            sb.AppendLine($"## {r.FullLabel}: {VerdictWord(r.Verdict)}");
             sb.AppendLine();
             foreach (var f in r.Ordered) sb.AppendLine("- " + Line(f));
             foreach (var kv in r.Info) sb.AppendLine($"- {kv.Key}: {kv.Value}");
@@ -88,6 +88,10 @@ public static class ReportWriter
             {
                 w.WriteStartObject();
                 w.WriteString("name", r.DisplayName);
+                w.WriteStartArray("model_names");
+                foreach (var n in r.ModelNames) w.WriteStringValue(n);
+                w.WriteEndArray();
+                if (r.IsOllamaBlob) w.WriteBoolean("in_ollama_manifest", r.ModelNames.Count > 0);
                 if (fullPaths) w.WriteString("path", r.Path);
                 w.WriteString("verdict", VerdictWord(r.Verdict));
                 w.WriteString("mode", r.Mode.ToString().ToLowerInvariant());

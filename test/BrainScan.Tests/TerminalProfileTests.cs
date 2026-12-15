@@ -1,0 +1,67 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace BrainScan.Tests;
+
+public static partial class Tests
+{
+    private static string ProfileDir()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "terminal-profile"))) dir = dir.Parent;
+        if (dir is null) throw new Exception("terminal-profile folder not found above the test binaries");
+        return Path.Combine(dir.FullName, "terminal-profile");
+    }
+
+    public static void TerminalProfile_FragmentIsValidAndUsesVt323()
+    {
+        var text = File.ReadAllText(Path.Combine(ProfileDir(), "BrainScan.fragment.json"))
+            .Replace("{{START}}", "C:\\\\x\\\\start.ps1").Replace("{{DIR}}", "C:\\\\Tools\\\\BrainScan").Replace("{{ICON}}", "C:\\\\x\\\\Brain-Scan.ico");
+        using var doc = JsonDocument.Parse(text);
+        var p = doc.RootElement.GetProperty("profiles")[0];
+        Eq("Brain Scan", p.GetProperty("name").GetString(), "profile name");
+        Eq("VT323", p.GetProperty("font").GetProperty("face").GetString(), "font face");
+        Eq(14, p.GetProperty("font").GetProperty("size").GetInt32(), "font size");
+        True(Guid.TryParse(p.GetProperty("guid").GetString(), out _), "guid");
+        var cmd = p.GetProperty("commandline").GetString()!;
+        True(cmd.Contains("-NoExit", StringComparison.Ordinal) && cmd.StartsWith("powershell.exe", StringComparison.Ordinal), "opens PowerShell and stays open");
+        Eq("C:\\Tools\\BrainScan", p.GetProperty("startingDirectory").GetString(), "starting folder");
+        Eq("C:\\x\\Brain-Scan.ico", p.GetProperty("icon").GetString(), "icon");
+        var scheme = p.GetProperty("colorScheme").GetString();
+        True(doc.RootElement.GetProperty("schemes").EnumerateArray().Any(s => s.GetProperty("name").GetString() == scheme), "colour scheme is defined in the fragment");
+    }
+
+    public static void TerminalProfile_FontAndLicenseAreBundled()
+    {
+        var fonts = Path.Combine(ProfileDir(), "fonts");
+        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(fonts, "VT323-Regular.ttf"))));
+        Eq("CF4DE751ADA78CEAC033DBE16A687742939995B77BC2A052AE17A4957958594D", hash, "VT323 font file is the official one");
+        True(File.ReadAllText(Path.Combine(fonts, "OFL.txt")).Contains("SIL OPEN FONT LICENSE Version 1.1", StringComparison.Ordinal), "OFL text");
+    }
+
+    public static void TerminalProfile_ScriptsInstallAndMoveInsteadOfDelete()
+    {
+        var dir = ProfileDir();
+        var install = File.ReadAllText(Path.Combine(dir, "install.ps1"));
+        var uninstall = File.ReadAllText(Path.Combine(dir, "uninstall.ps1"));
+        True(install.Contains("Windows Terminal\\Fragments\\BrainScan", StringComparison.Ordinal), "fragment folder");
+        True(install.Contains("CurrentVersion\\Fonts", StringComparison.Ordinal) && install.Contains("HKCU:", StringComparison.Ordinal), "per-user font registration");
+        True(install.Contains("-p \"Brain Scan\"", StringComparison.Ordinal), "shortcut runs wt -p");
+        foreach (var (name, s) in new[] { ("install", install), ("uninstall", uninstall) })
+        {
+            True(!s.Contains("Remove-Item ", StringComparison.OrdinalIgnoreCase) && !s.Contains("[IO.File]::Delete", StringComparison.OrdinalIgnoreCase) && !s.Contains("rd /s", StringComparison.OrdinalIgnoreCase), name + " never deletes files");
+            True(s.Contains("Move-Item", StringComparison.Ordinal), name + " moves files to a backup");
+            True(s.All(c => c < 128), name + " is plain ASCII");
+        }
+    }
+
+    public static void TerminalProfile_IconIsTheApprovedMultiSizeIco()
+    {
+        var ico = Path.GetFullPath(Path.Combine(ProfileDir(), "..", "assets", "icon", "Brain-Scan.ico"));
+        var b = File.ReadAllBytes(ico);
+        Eq(0, b[0] + b[1], "reserved"); Eq(1, (int)b[2], "type is icon");
+        int n = b[4] + (b[5] << 8);
+        var sizes = Enumerable.Range(0, n).Select(i => b[6 + i * 16] == 0 ? 256 : b[6 + i * 16]).OrderBy(x => x).ToArray();
+        Eq("16,24,32,48,64,128,256", string.Join(",", sizes), "icon sizes");
+    }
+}

@@ -48,7 +48,43 @@ chmod +x brainscan
 ./brainscan --help
 ```
 
-Put it anywhere on your `PATH` if you like. There is nothing to install and nothing to uninstall.
+Put it anywhere on your `PATH` if you like. The program itself has nothing to install and nothing to uninstall.
+
+### Windows Terminal profile (VT323 font)
+
+A terminal sets the font, not the program. `brainscan` only prints text; Windows Terminal draws it in whatever font
+the profile it runs in uses. So the release package (`terminal-profile\` next to the exe) also holds an optional
+Windows Terminal profile named **Brain Scan** that opens in the [VT323](https://fonts.google.com/specimen/VT323) pixel font
+(size 14, black background, white text, red and green accents). It shows the banner and a short quick start, then leaves
+you at a PowerShell prompt in the Brain Scan folder with `brainscan` on the PATH. The pixel-skull banner is made of block
+characters, which Windows Terminal draws itself, so it looks the same in any font.
+
+What the package holds:
+
+| File | What it is |
+|---|---|
+| `terminal-profile\install.ps1` | Installs the profile for the current user (no admin rights). |
+| `terminal-profile\uninstall.ps1` | Removes it. Everything is moved to a backup folder, nothing is deleted. |
+| `terminal-profile\BrainScan.fragment.json` | The Windows Terminal [fragment](https://learn.microsoft.com/windows/terminal/json-fragment-extensions): the profile and the "Brain Scan" color scheme. |
+| `terminal-profile\BrainScan-start.ps1` | What the profile runs when it opens. |
+| `terminal-profile\fonts\VT323-Regular.ttf`, `OFL.txt` | The font (SIL Open Font License 1.1) and its license. |
+| `terminal-profile\icon\Brain-Scan.ico` | The one icon file the profile and the Start menu shortcut use. Replace this file to change the icon. |
+
+Install (PowerShell, from the `terminal-profile` folder; needs a current Windows Terminal):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1                          # default Brain Scan folder: C:\Tools\BrainScan
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -InstallDir "D:\Apps\BrainScan"   # if brainscan.exe lives somewhere else
+```
+
+It copies the font to your per-user fonts folder and registers it under `HKCU`, copies the fragment to
+`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\BrainScan\`, and adds a Start menu shortcut
+**Brain Scan (Terminal)** that runs `wt -p "Brain Scan"`. Anything it replaces is moved to
+`%LOCALAPPDATA%\BrainScan\TerminalProfile-backup\<time>\`. Close and reopen Windows Terminal afterwards. To remove it:
+`powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` (add `-KeepFont` to leave the font in place).
+
+To use another font, change `font.face` for the Brain Scan profile in Windows Terminal's settings (Appearance > Font face);
+the same setting works for every other command-line tool. VT323 is a small pixel font, so raise `font.size` if you want it larger.
 
 ## Usage
 
@@ -86,6 +122,7 @@ brainscan ~/models                          # every GGUF in a folder (not sub-fo
 brainscan -r ~/models -q                    # whole tree, one line each
 brainscan model-00001-of-00003.gguf         # checks all three parts as one model
 brainscan --sha256 ~/.ollama/models/blobs   # Ollama blobs: verify content hash against the blob name
+brainscan -r ~/.ollama/models               # the whole Ollama folder, with model names (see below)
 brainscan --manifest ~/manifests/m.json model.gguf      # record a known-good state
 brainscan --verify ~/manifests/m.json model.gguf        # later: did anything change?
 brainscan --compare good-copy.gguf suspect-copy.gguf    # which tensors differ?
@@ -93,6 +130,27 @@ brainscan --json --tensors model.gguf > report.json     # for scripts and CI
 ```
 
 Progress and status lines go to stderr; results go to stdout, so `--json` output is always clean.
+
+### Ollama model names
+
+Ollama stores model files as `sha256-<hash>` blobs, which says nothing about which model they belong to. When Brain Scan
+scans one of those blobs, whether you point it at a single blob, the `blobs` folder, or the models folder with `-r`, it
+reads the manifests in the `manifests` folder next to `blobs` and shows the model names instead:
+
+```text
+Verdict      Size  Tensors      Read     Time  Model
+--------------------------------------------------------------------------
+GOOD       9.5 GB      427    427 MB     3.1s  qwen3.5:9b-q8_0
+GOOD       1.1 GB      311    311 MB     0.9s  hf.co/user/repo:Q4_K_M
+WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any manifest)
+```
+
+- Models from the default registry and `library` namespace show the short name, `qwen3.5:9b-q8_0`. Anything else shows its full path.
+- A blob used by several tags lists them all, separated by commas. A projector (image add-on) blob shows the model it belongs to.
+- A blob that no manifest lists shows `(not in any manifest)`.
+- The names appear in the progress lines, the per-model header (with the blob file name beside them), the summary table, `--quiet` lines and saved reports.
+- `--json` adds a `model_names` array to every model (empty for ordinary files) and, for Ollama blobs, `in_ollama_manifest`.
+- This is read-only: manifests are only read, and nothing is ever written in the Ollama folder.
 
 ### Startup banner
 
@@ -113,11 +171,12 @@ The banner lives in its own small library, `source/RektTools.Banner` (MIT), so o
 
 ```json
 {
-  "tool": "brainscan 0.2.0",
+  "tool": "brainscan 0.2.1",
   "overall": "BAD",
   "models": [
     {
       "name": "model.gguf",
+      "model_names": [],
       "verdict": "BAD",
       "mode": "quick",
       "size_bytes": 211712,
@@ -198,7 +257,7 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 
 ```json
 {
-  "tool": "brainscan 0.2.0",
+  "tool": "brainscan 0.2.1",
   "name": "model.gguf",
   "overall": "WARNING",
   "notice": "",
@@ -312,8 +371,8 @@ dotnet run --project source/BrainScan.Cli -- --help
 Release binaries (self-contained, single file, trimmed) for both systems plus `SHA256SUMS.txt`:
 
 ```sh
-sh installer/publish.sh 0.2.0                                   # Linux/macOS shell
-powershell -ExecutionPolicy Bypass -File installer/publish.ps1 -Version 0.2.0  # Windows
+sh installer/publish.sh 0.2.1                                   # Linux/macOS shell
+powershell -ExecutionPolicy Bypass -File installer/publish.ps1 -Version 0.2.1  # Windows
 ```
 
 The test fixtures in `test/fixtures` are tiny synthetic GGUF files made by the test project
@@ -342,3 +401,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 ## License
 
 Brain Scan is released under the [MIT License](LICENSE), Copyright (c) 2026 Rekt.Tools.
+
+The optional terminal profile bundles the VT323 font, Copyright 2011 The VT323 Project Authors, under the
+[SIL Open Font License 1.1](terminal-profile/fonts/OFL.txt). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

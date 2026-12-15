@@ -1,0 +1,48 @@
+{
+  "$help": "https://aka.ms/terminal-documentation",
+  "profiles": [
+    {
+      "name": "Brain Scan",
+      "guid": "{eb450d41-6084-4724-b29a-a6385424c5b3}",
+      "commandline": "powershell.exe -NoLogo -NoExit -ExecutionPolicy Bypass -File \"{{START}}\" -InstallDir \"{{DIR}}\"",
+      "startingDirectory": "{{DIR}}",
+      "icon": "{{ICON}}",
+      "tabTitle": "Brain Scan",
+      "suppressApplicationTitle": true,
+      "font": { "face": "VT323", "size": 14 },
+      "colorScheme": "Brain Scan",
+      "cursorShape": "filledBox",
+      "padding": "8",
+      "useAcrylic": false,
+      "opacity": 100,
+      "antialiasingMode": "aliased",
+      "builtinGlyphs": true,
+      "hidden": false
+    }
+  ],
+  "schemes": [
+    {
+      "name": "Brain Scan",
+      "background": "#0A0C10",
+      "foreground": "#FFFFFF",
+      "cursorColor": "#00E83A",
+      "selectionBackground": "#2A3444",
+      "black": "#0A0C10",
+      "red": "#FF3030",
+      "green": "#00E83A",
+      "yellow": "#D4AF37",
+      "blue": "#008CFF",
+      "purple": "#A98BFF",
+      "cyan": "#3FD0D4",
+      "white": "#D8DEE9",
+      "brightBlack": "#2A3444",
+      "brightRed": "#FF6B6B",
+      "brightGreen": "#5CFF86",
+      "brightYellow": "#EBCB5E",
+      "brightBlue": "#5CB4FF",
+      "brightPurple": "#C4B0FF",
+      "brightCyan": "#7FE6EA",
+      "brightWhite": "#FFFFFF"
+    }
+  ]
+}

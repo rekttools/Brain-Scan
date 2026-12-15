@@ -58,6 +58,17 @@ public sealed class ModelReport
 {
     public required string Path { get; init; }
     public string DisplayName => System.IO.Path.GetFileName(Path);
+    /// <summary>For an Ollama blob (sha256-HEX in a blobs folder): the model:tag names from the manifests. Empty otherwise.</summary>
+    public IReadOnlyList<string> ModelNames { get; private set; } = Array.Empty<string>();
+    /// <summary>True when the file is an Ollama blob, whether or not any manifest lists it.</summary>
+    public bool IsOllamaBlob { get; private set; }
+    /// <summary>Marks this report as an Ollama blob and sets its names (empty when no manifest lists it).</summary>
+    public void SetOllamaNames(IReadOnlyList<string> names) { IsOllamaBlob = true; ModelNames = names; }
+    private IReadOnlyList<string>? NamesOrNull => IsOllamaBlob ? ModelNames : null;
+    /// <summary>Short name for tables: the Ollama names when known, else the file name.</summary>
+    public string Label => OllamaNameIndex.ShortLabel(Path, NamesOrNull);
+    /// <summary>Name for headers and one-line output: the Ollama names plus the file name.</summary>
+    public string FullLabel => OllamaNameIndex.FullLabel(Path, NamesOrNull);
     public ScanMode Mode { get; init; }
     public List<FileReport> Files { get; } = new();
     public List<TensorReport> Tensors { get; } = new();
