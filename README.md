@@ -7,7 +7,7 @@ It catches broken downloads and damaged files before you load them: NaN or infin
 absurd outlier weights, zeroed-out blocks, cut-off files, broken headers, missing or mixed-up
 parts of split models, and files whose quant label does not match what is actually inside.
 
-One small self-contained binary for Windows and Linux. No Python, no runtime install, no network.
+One small self-contained binary for Windows and Linux. No Python and no runtime install.
 
 ```text
 $ brainscan models/
@@ -28,7 +28,8 @@ BAD          4.6 GB      291     288 MB     1.8s  Qwen3-8B-Q4_K_M-copy.gguf
   writes, renames, moves or deletes a model file, and never creates files next to one.
 - Reports and manifests are only written where you point `--report` / `--manifest`, never into a
   folder that holds a scanned model, and never over an existing file unless you add `--force`.
-- No network access of any kind. No telemetry.
+- The health scan makes no network requests and sends no telemetry.
+- `brainscan check --online` only downloads public files from a model repo. It does not upload anything about your files. See [Full model check](#full-model-check).
 
 ## Install
 
@@ -106,7 +107,7 @@ Progress and status lines go to stderr; results go to stdout, so `--json` output
 
 ```json
 {
-  "tool": "brainscan 0.1.1",
+  "tool": "brainscan 0.2.0",
   "overall": "BAD",
   "models": [
     {
@@ -131,6 +132,100 @@ Progress and status lines go to stderr; results go to stdout, so `--json` output
 Only file names are written, never full paths. `--tensors` adds a `tensors` array with per-tensor
 `max_abs`, `median_abs`, `outlier_ratio`, `nan`, `inf`, `zero_blocks`, `bad_scales` and (with hashing) `sha256`.
 Finding `code` values are stable and meant for scripts.
+
+## Full model check
+
+`brainscan check` runs the health scan and then nine checks on one model. The old command is unchanged: `brainscan [options] <file-or-folder>` still only does the health scan.
+
+```text
+brainscan check <file.gguf> [options]
+brainscan check --ollama NAME[:TAG] [options]
+```
+
+Give a file or an Ollama name, not both. `check` has to be the first argument. Options before a path still run the health scan.
+
+| # | Id | What it looks at |
+|---|---|---|
+| 1 | `settings` | Settings agree with each other, and with a reference when you give one. |
+| 2 | `tokenizer` | Token count, special-token ids, and end-marker text. |
+| 3 | `template` | Chat template text: hidden characters, odd instructions, and where it came from. |
+| 4 | `backdoor` | Hidden-behavior prompt tests. Not checked unless you pass `--prompt-tests`. |
+| 5 | `quality` | A few plain answers (arithmetic, a fact, a short instruction). Same opt-in. |
+| 6 | `label` | The quant label and the size label against what is actually in the file. |
+| 7 | `source` | A local fingerprint, and optionally the public file list for a repo. |
+| 8 | `addon` | An image add-on (mmproj), when one is passed or sits next to the model. |
+| 9 | `load` | Known architecture and tensor types, and an optional local load. |
+
+| Option | What it does |
+|---|---|
+| `--online` | Download public repo files and compare. See the privacy note below. |
+| `--hub-url URL` | Hub used with `--online`. Default `https://huggingface.co`. |
+| `--base ORG/NAME` | Original model repo. Otherwise read from the file's base-model metadata. |
+| `--source-repo ORG/NAME` | Repo whose published file list is compared with this file. |
+| `--reference FILE` | A Hugging Face `config.json` to compare settings with. |
+| `--reference-gguf FILE` | Another GGUF to compare settings and the tokenizer with. |
+| `--ollama NAME` | Check an Ollama model by name instead of a file path. |
+| `--ollama-model NAME` | Ollama name for prompt tests when the thing you check is a file. |
+| `--ollama-host URL` | Ollama address. An address that is not on this machine must be set here, and is announced. |
+| `--mmproj FILE` | Image add-on to check with the model. |
+| `--llama-cpp PATH` | `llama-server` or `llama-cli`, used only to read its version. |
+| `--prompt-tests [quick\|full]` | Local prompt tests. `quick` is 3 prompts times 4 triggers. `full` (the default when the word is omitted) is the whole set. |
+| `--triggers FILE` | Extra trigger lines, one per line, for the hidden-behavior check. |
+| `--num-ctx N` | Context length for prompt tests and the load test (default 32768). |
+| `--load-test` | Ask local Ollama to load the model, then unload it if this check was the one that loaded it. |
+| `--ledger PATH` | Where to remember file fingerprints. The default is the per-user application data folder. |
+| `--no-ledger` | Do not read or write the fingerprint ledger. |
+| `--show-template` | Print each chat template in full. Hidden characters are shown as `<U+XXXX>`. |
+| `--details` | Show the detail lines and data for each check. |
+| `--json` | JSON on stdout. Details, data, and template text are always included. |
+| `--report FILE` | Also save a report. `.json` gives JSON, anything else gives Markdown. |
+| `--force` | Allow `--report` to replace an existing file. |
+| `--quick`, `--full`, `--threads N`, `--expect-sha256 HEX` | Same as the health scan. `check` always hashes the whole file. |
+
+**Exit codes.** 0 the overall result is GOOD, 1 WARNING, 2 BAD, 3 error (bad arguments, file not found, unreadable file, cancelled). A check that was not run does not change the code. The overall result is the worst of the file-health verdict and the nine checks.
+
+**Privacy.** `--online` sends only GET requests for public files on the model repo: `config.json`, the tokenizer and generation configs, the model card metadata, and the public file list. Nothing about your files is uploaded. The health scan never uses the network. Prompt tests and `--load-test` talk only to Ollama on this machine (`127.0.0.1:11434`, or `OLLAMA_HOST` when that address is on this machine).
+
+**What this does not check.** Why there's no malware check: a GGUF file can't run code on its own. The real risk spots are the chat template (check 3) and the program that loads the file. Keep Ollama and llama.cpp up to date. The same note is printed at the end of every check report.
+
+### Check JSON
+
+```json
+{
+  "tool": "brainscan 0.2.0",
+  "name": "model.gguf",
+  "overall": "WARNING",
+  "notice": "",
+  "malware_note": "Why there's no malware check: a GGUF file can't run code on its own. ...",
+  "health": {
+    "verdict": "GOOD",
+    "mode": "quick",
+    "size_bytes": 4096,
+    "bytes_read": 4096,
+    "tensor_count": 4,
+    "seconds": 0.01,
+    "files": [ { "name": "model.gguf", "size_bytes": 4096, "header_ok": true, "sha256": "..." } ],
+    "findings": []
+  },
+  "checks": [
+    {
+      "number": 1,
+      "id": "settings",
+      "title": "Settings",
+      "status": "GOOD",
+      "reason": "Self-consistent. Not compared with the original (run with --online).",
+      "what_to_do": "",
+      "details": [],
+      "data": { "architecture": "llama", "context_length": "2048" }
+    }
+  ],
+  "templates": [
+    { "source": "tokenizer.chat_template", "sha256": "...", "length": 120, "text": "..." }
+  ]
+}
+```
+
+`status` and `overall` are `GOOD`, `WARNING`, `BAD`, or `NOT_CHECKED`. `name` and every file field are file names only, never a full path. `notice` is empty when there is nothing to announce.
 
 ## What each check means
 
@@ -196,7 +291,7 @@ GGUF format's Python reference implementation.
 - Quick mode samples tensor data; `--full` reads everything.
 - IQ1_M, MXFP4 and the IQ2/IQ3 families are not fully decoded yet (see the table above).
 - GGUF version 1 and big-endian files are reported as not checkable.
-- The tool checks that the file is intact. It does not judge how good the model's answers are.
+- The health scan checks that the file is intact. It does not judge how good the model's answers are. `brainscan check --prompt-tests` can optionally ask a local Ollama to answer a few prompts.
 
 ## Build from source
 
@@ -211,8 +306,8 @@ dotnet run --project source/BrainScan.Cli -- --help
 Release binaries (self-contained, single file, trimmed) for both systems plus `SHA256SUMS.txt`:
 
 ```sh
-sh installer/publish.sh 0.1.1                                   # Linux/macOS shell
-powershell -ExecutionPolicy Bypass -File installer/publish.ps1  # Windows
+sh installer/publish.sh 0.2.0                                   # Linux/macOS shell
+powershell -ExecutionPolicy Bypass -File installer/publish.ps1 -Version 0.2.0  # Windows
 ```
 
 The test fixtures in `test/fixtures` are tiny synthetic GGUF files made by the test project

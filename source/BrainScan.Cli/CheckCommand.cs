@@ -1,0 +1,166 @@
+using System.Globalization;
+using BrainScan.Core;
+
+namespace BrainScan.Cli;
+
+/// <summary>Fakes and test paths for <c>brainscan check</c>. Production leaves this null.</summary>
+internal sealed class CheckClients
+{
+    public IHubClient? Hub { get; init; }
+    public IOllamaClient? Ollama { get; init; }
+    public IProcessRunner? Process { get; init; }
+    public string? OllamaModelsDir { get; init; }
+    public string? LedgerPath { get; init; }
+    public bool NoLedger { get; init; }
+}
+
+/// <summary><c>brainscan check</c>. The old scan command does not come through here.</summary>
+internal static class CheckCommand
+{
+    public static int Run(string[] argv, TextWriter stdout, TextWriter stderr, CancellationToken ct, CheckClients? clients)
+    {
+        Parsed parsed;
+        try { parsed = Parse(argv); }
+        catch (ArgumentException ex)
+        {
+            stderr.WriteLine("error: " + ex.Message);
+            stderr.WriteLine("Run 'brainscan check --help' for usage.");
+            return CliApp.ExitError;
+        }
+
+        if (parsed.Help) { stdout.Write(CliApp.Help); return CliApp.ExitGood; }
+        if (parsed.Version) { stdout.WriteLine(CliApp.ToolVersion); return CliApp.ExitGood; }
+
+        var options = parsed.Options;
+        if (clients is not null)
+        {
+            options.Hub ??= clients.Hub;
+            options.Ollama ??= clients.Ollama;
+            options.Process ??= clients.Process;
+            if (options.OllamaModelsDir is null) options.OllamaModelsDir = clients.OllamaModelsDir;
+            if (options.LedgerPath is null && clients.LedgerPath is not null) options.LedgerPath = clients.LedgerPath;
+            if (clients.NoLedger) options.NoLedger = true;
+        }
+
+        try
+        {
+            IProgress<string>? progress = parsed.Json ? null : new LineProgress(stderr);
+            var report = ModelChecker.Run(parsed.Path ?? "", options, progress, ct);
+            if (!string.IsNullOrWhiteSpace(report.Notice)) stderr.WriteLine(report.Notice);
+            if (parsed.Json) stdout.WriteLine(CheckReportWriter.Json(report, CliApp.ToolVersion));
+            else stdout.Write(CheckReportWriter.Text(report, parsed.Details, parsed.ShowTemplate));
+
+            if (parsed.Report is not null)
+            {
+                var models = report.Health.Files.Select(f => f.Path).Append(report.Health.Path);
+                var problem = OutputGuard.Check(parsed.Report, models, parsed.Force);
+                if (problem is not null) { stderr.WriteLine("error: " + problem); return CliApp.ExitError; }
+                bool json = parsed.Report.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+                var body = json
+                    ? CheckReportWriter.Json(report, CliApp.ToolVersion)
+                    : CheckReportWriter.Markdown(report, CliApp.ToolVersion);
+                File.WriteAllText(Path.GetFullPath(parsed.Report), body);
+                stderr.WriteLine("Report saved: " + parsed.Report);
+            }
+            return CheckReportWriter.ExitCode(report);
+        }
+        catch (OperationCanceledException)
+        {
+            stderr.WriteLine("Cancelled.");
+            return CliApp.ExitError;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException or GgufFormatException)
+        {
+            stderr.WriteLine("error: " + ex.Message);
+            return CliApp.ExitError;
+        }
+    }
+
+    private sealed class Parsed
+    {
+        public CheckOptions Options { get; } = new();
+        public string? Path { get; set; }
+        public bool Help { get; set; }
+        public bool Version { get; set; }
+        public bool Json { get; set; }
+        public bool Details { get; set; }
+        public bool ShowTemplate { get; set; }
+        public bool Force { get; set; }
+        public string? Report { get; set; }
+    }
+
+    private static Parsed Parse(string[] argv)
+    {
+        var p = new Parsed();
+        var o = p.Options;
+        for (int i = 1; i < argv.Length; i++)
+        {
+            string s = argv[i];
+            string Next() => i + 1 < argv.Length ? argv[++i] : throw new ArgumentException(s + " needs a value.");
+            switch (s)
+            {
+                case "--quick": o.Scan.Mode = ScanMode.Quick; break;
+                case "--full": o.Scan.Mode = ScanMode.Full; break;
+                case "--threads":
+                    o.Scan.MaxParallelism = (int)Math.Clamp(PosInt(Next(), s), 1, 256);
+                    break;
+                case "--expect-sha256":
+                    var hash = Next().Trim();
+                    if (hash.Length != 64 || !hash.All(Uri.IsHexDigit)) throw new ArgumentException("--expect-sha256 needs a 64-character hex SHA-256.");
+                    o.Scan.ExpectedSha256 = hash.ToLowerInvariant();
+                    break;
+                case "--ollama": o.OllamaName = Next(); break;
+                case "--ollama-model": o.OllamaModel = Next(); break;
+                case "--ollama-host": o.OllamaHost = Next(); break;
+                case "--online": o.Online = true; break;
+                case "--hub-url": o.HubUrl = Next(); break;
+                case "--base": o.Base = Next(); break;
+                case "--source-repo": o.SourceRepo = Next(); break;
+                case "--reference": o.ReferencePath = Next(); break;
+                case "--reference-gguf": o.ReferenceGgufPath = Next(); break;
+                case "--mmproj": o.MmprojPath = Next(); break;
+                case "--llama-cpp": o.LlamaCppPath = Next(); break;
+                case "--prompt-tests":
+                    if (i + 1 < argv.Length && argv[i + 1] is "quick" or "full") o.PromptTests = argv[++i];
+                    else o.PromptTests = "full";
+                    break;
+                case "--triggers": o.TriggersPath = Next(); break;
+                case "--num-ctx": o.NumCtx = (int)Math.Clamp(PosInt(Next(), s), 1, 10_000_000); break;
+                case "--load-test": o.LoadTest = true; break;
+                case "--ledger": o.LedgerPath = Next(); break;
+                case "--no-ledger": o.NoLedger = true; break;
+                case "--show-template": p.ShowTemplate = true; break;
+                case "--details": p.Details = true; break;
+                case "--json": p.Json = true; break;
+                case "--report": p.Report = Next(); break;
+                case "--force": p.Force = true; break;
+                case "-h": case "--help": case "/?": p.Help = true; break;
+                case "--version": p.Version = true; break;
+                default:
+                    if (s.StartsWith('-')) throw new ArgumentException("unknown option " + s);
+                    if (p.Path is not null) throw new ArgumentException("check takes one model file.");
+                    p.Path = s;
+                    break;
+            }
+        }
+        if (o.NoLedger && !string.IsNullOrWhiteSpace(o.LedgerPath))
+            throw new ArgumentException("Use either --ledger or --no-ledger.");
+        if (!p.Help && !p.Version && string.IsNullOrWhiteSpace(p.Path) && string.IsNullOrWhiteSpace(o.OllamaName))
+            throw new ArgumentException("Give a GGUF file, or --ollama NAME.");
+        if (!p.Help && !p.Version && !string.IsNullOrWhiteSpace(p.Path) && !string.IsNullOrWhiteSpace(o.OllamaName))
+            throw new ArgumentException("Give a GGUF file or --ollama NAME, not both.");
+        return p;
+    }
+
+    private static double PosInt(string text, string flag) =>
+        double.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v > 0
+            ? v
+            : throw new ArgumentException(flag + " needs a positive whole number.");
+
+    private sealed class LineProgress : IProgress<string>
+    {
+        private readonly TextWriter _err;
+        public LineProgress(TextWriter err) => _err = err;
+        public void Report(string value) { if (!string.IsNullOrWhiteSpace(value)) _err.WriteLine(value); }
+    }
+}

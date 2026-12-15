@@ -43,6 +43,42 @@ Output:
 
 Exit codes: 0 Good, 1 Warning, 2 Bad, 3 error.
 Model files are only ever opened for reading. Output files are never written into a model's folder.
+
+Full model check:
+  brainscan check <file.gguf> [options]
+  brainscan check --ollama NAME[:TAG] [options]
+
+  --online             Compare with the public model repo. Sends GETs only. Nothing about your files is sent.
+  --hub-url URL        Hub to use with --online (default https://huggingface.co).
+  --base ORG/NAME      Original model repo. Otherwise taken from the file's base-model metadata.
+  --source-repo ORG/NAME
+                       Repo whose published file list is compared with this file.
+  --reference FILE     Hugging Face config.json to compare settings with.
+  --reference-gguf FILE
+                       Another GGUF to compare settings and the tokenizer with.
+  --ollama NAME        Check an Ollama model by name instead of a file path.
+  --ollama-model NAME  Ollama name to use for prompt tests when checking a file.
+  --ollama-host URL    Ollama address. A host that is not on this machine must be set here, and is announced.
+  --mmproj FILE        Image add-on (mmproj) to check with the model.
+  --llama-cpp PATH     llama-server or llama-cli, used only to read its version.
+  --prompt-tests [quick|full]
+                       Run local prompt tests. quick is 3 prompts x 4 triggers. full is the whole set.
+  --triggers FILE      Extra trigger lines, one per line, for the hidden-behavior check.
+  --num-ctx N          Context length for prompt tests and the load test (default 32768).
+  --load-test          Ask local Ollama to load the model, then unload it if we were the ones who loaded it.
+  --ledger PATH        Where to remember file fingerprints. The default is the per-user app data folder.
+  --no-ledger          Do not read or write the fingerprint ledger.
+  --show-template      Print each chat template in full, with hidden characters shown as <U+XXXX>.
+  --details            Show the detail lines and data for each check.
+  --json               JSON on stdout. Details, data, and template text are always included.
+  --report FILE        Also save a report. .json gives JSON, anything else gives Markdown.
+  --force              Allow --report to replace an existing file.
+  --quick, --full, --threads, --expect-sha256
+                       Same as the health scan. check always hashes the whole file.
+
+What Brain Scan can't check:
+  Malware isn't checked because a GGUF can't run code on its own. The real risk spots are the chat
+  template (check 3) and the program that loads the file, so keep Ollama and llama.cpp up to date.
 """;
 
     private sealed class Args
@@ -54,7 +90,13 @@ Model files are only ever opened for reading. Output files are never written int
     }
 
     public static int Run(string[] argv, TextWriter stdout, TextWriter stderr, CancellationToken ct = default)
+        => Run(argv, stdout, stderr, ct, clients: null);
+
+    internal static int Run(string[] argv, TextWriter stdout, TextWriter stderr, CancellationToken ct, CheckClients? clients)
     {
+        if (argv.Length > 0 && string.Equals(argv[0], "check", StringComparison.Ordinal))
+            return CheckCommand.Run(argv, stdout, stderr, ct, clients);
+
         Args a;
         try { a = Parse(argv); }
         catch (ArgumentException ex) { stderr.WriteLine("error: " + ex.Message); stderr.WriteLine("Run 'brainscan --help' for usage."); return ExitError; }

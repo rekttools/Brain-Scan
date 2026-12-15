@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>brainscan</AssemblyName>
     <RootNamespace>BrainScan.Cli</RootNamespace>
-    <Version>0.1.1</Version>
+    <Version>0.2.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <InvariantGlobalization>true</InvariantGlobalization>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
@@ -18,5 +18,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../BrainScan.Core/BrainScan.Core.csproj" />
+    <InternalsVisibleTo Include="BrainScan.Tests" />
   </ItemGroup>
 </Project>
