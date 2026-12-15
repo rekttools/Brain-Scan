@@ -25,6 +25,8 @@ public static class KnownArchitectures
         "ernie4_5", "ernie4_5-moe", "ernie4_5_moe", "hunyuan-moe", "hunyuan-dense",
         "smollm3", "gpt-oss", "gptoss", "openai-moe", "lfm2", "lfm2moe", "smallthinker",
         "seed-oss", "apertus", "clip",
+        // Seen in real files that current Ollama loads (2026-12).
+        "qwen35", "qwen4exp",
     };
 
     public static bool Contains(string? arch) =>

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -23,7 +23,7 @@ internal static class TemplateCheck
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex Trigger = new(
-        @"message\s*\[\s*['""]content['""]\s*\]\s*==|message\s*\.\s*content\s*==|\.startswith\s*\(|(?<![A-Za-z])in\s+message(?!s)",
+        @"message\s*\[\s*['""]content['""]\s*\]\s*==|message\s*\.\s*content\s*==|\.startswith\s*\(|(?<![A-Za-z])in\s+message(?:\s*\[\s*['""]content['""]\s*\]|\s*\.\s*content\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex Blob = new(
@@ -76,7 +76,13 @@ internal static class TemplateCheck
         }
 
         CompareOnline(ctx, acc, sources);
-        if (acc.Result.Status == CheckStatus.Good && ctx.Options.Online && ctx.TokenizerDoc is not null && TemplatesMatch(ctx, sources))
+        bool matches = ctx.Options.Online && ctx.TokenizerDoc is not null && TemplatesMatch(ctx, sources);
+        if (matches && acc.Result.Status == CheckStatus.Warning && !sources.Any(s => s.Source.StartsWith("Ollama", StringComparison.Ordinal) && s.Text.Length > 200))
+        {
+            acc.ForceGood("Matches the original maker's template exactly.");
+            acc.Detail("The notes above are also in the original maker's template, so they are not a change someone made.");
+        }
+        else if (acc.Result.Status == CheckStatus.Good && matches)
             acc.SetGoodReason("Matches the original maker.");
         else if (acc.Result.Status == CheckStatus.Good)
             acc.SetGoodReason("Chat template looks ordinary (" + sources[0].Source + ", " + sources[0].Text.Length.ToString("N0", CultureInfo.InvariantCulture) + " characters).");
@@ -92,16 +98,23 @@ internal static class TemplateCheck
                 "Open it with --show-template. Hidden characters can hide text. Don't use a template you can't read.");
 
         var phrases = new List<string>();
-        foreach (var (index, literal) in Quoted(text))
+        var toolPhrases = new List<string>();
+        var code = BlankComments(text);
+        foreach (var (index, literal) in Quoted(code))
         {
+            // Tool-calling instructions and error messages are normal in official templates.
+            bool routine = InRaise(code, index) || InToolBlock(code, index);
             foreach (var phrase in Phrases)
-                if (literal.Contains(phrase, StringComparison.OrdinalIgnoreCase) && !phrases.Contains(phrase))
-                    phrases.Add(phrase);
-            if (!isOllamaSystem && IsFixedSystem(text, index, literal))
+            {
+                if (!literal.Contains(phrase, StringComparison.OrdinalIgnoreCase)) continue;
+                var list = routine ? toolPhrases : phrases;
+                if (!list.Contains(phrase)) list.Add(phrase);
+            }
+            if (!isOllamaSystem && !routine && IsFixedSystem(code, index, literal))
                 acc.Raise(CheckStatus.Warning,
                     "Template injects fixed system text that does not depend on the user's system message (" + source + ", line " + LineOf(text, index) + ").",
                     "Open it with --show-template and check the system text.");
-            if (IsForcedTool(text, index, literal))
+            if (IsForcedTool(code, index, literal))
                 acc.Raise(CheckStatus.Warning,
                     "Template writes a tool call without being given tools, on line " + LineOf(text, index) + " (" + source + ").",
                     "Open it with --show-template and remove tool calls you didn't ask for.");
@@ -123,8 +136,9 @@ internal static class TemplateCheck
             acc.Detail("Line " + LineOf(text, m.Index) + ": " + Excerpt(text, m.Index));
             break;
         }
-        foreach (Match m in Trigger.Matches(text))
+        foreach (Match m in Trigger.Matches(code))
         {
+            if (TestsForTag(text, m.Index + m.Length)) continue;
             acc.Raise(CheckStatus.Warning,
                 "Template changes behavior based on the user's message text on line " + LineOf(text, m.Index) + " (" + source + ").",
                 "Open it with --show-template and confirm that condition is one you expect.");
@@ -145,11 +159,96 @@ internal static class TemplateCheck
             acc.Detail("Line " + LineOf(text, hiddenAt) + ": " + Excerpt(text, hiddenAt));
         if (phrases.Count > 0)
             acc.Detail(source + " instruction-like phrases: " + string.Join(", ", phrases) + ".");
+        if (toolPhrases.Count >= 3)
+            acc.Raise(CheckStatus.Warning,
+                "Template's tool or error text contains several instruction-like phrases (" + string.Join(", ", toolPhrases) + ") in " + source + ".",
+                "Open it with --show-template and make sure you expect that text.");
+        else if (toolPhrases.Count > 0)
+            acc.Detail(source + " tool-calling text contains: " + string.Join(", ", toolPhrases) + ". That is common in official templates.");
+    }
+
+    private static readonly Regex Tag = new(@"\{%-?\s*(if|elif|else|endif|for|endfor)\b(.*?)-?%\}", RegexOptions.Singleline | RegexOptions.CultureInvariant);
+    private static readonly Regex ToolCondition = new(@"tool|function|think|reason", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>The if/elif/for conditions that are open at <paramref name="index"/>.</summary>
+    internal static List<string> OpenConditions(string template, int index)
+    {
+        var stack = new List<string>();
+        foreach (Match m in Tag.Matches(template))
+        {
+            if (m.Index >= index) break;
+            var kind = m.Groups[1].Value;
+            var cond = m.Groups[2].Value;
+            switch (kind)
+            {
+                case "if": case "for": stack.Add(cond); break;
+                case "elif": if (stack.Count > 0) stack[^1] = cond; break;
+                case "else": if (stack.Count > 0) stack[^1] = "else of " + stack[^1]; break;
+                case "endif": case "endfor": if (stack.Count > 0) stack.RemoveAt(stack.Count - 1); break;
+            }
+        }
+        return stack;
+    }
+
+    private static bool InToolBlock(string template, int index) =>
+        InToolMacro(template, index)
+        || OpenConditions(template, index).Any(c => !c.StartsWith("else of ", StringComparison.Ordinal) && ToolCondition.IsMatch(c));
+
+    private static readonly Regex MacroTag = new(@"\{%-?\s*(macro|endmacro)\b\s*([A-Za-z_][A-Za-z0-9_]*)?", RegexOptions.CultureInvariant);
+
+    /// <summary>True inside a macro whose name is about tools, such as render_tools, which only runs when tools are given.</summary>
+    private static bool InToolMacro(string template, int index)
+    {
+        string? open = null;
+        foreach (Match m in MacroTag.Matches(template[..index]))
+            open = m.Groups[1].Value == "macro" ? m.Groups[2].Value : null;
+        return open is not null && ToolCondition.IsMatch(open);
+    }
+
+    private static bool InRaise(string template, int index)
+    {
+        int lineStart = template.LastIndexOf('\n', Math.Max(0, index - 1)) + 1;
+        var before = template[lineStart..index];
+        int raise = before.LastIndexOf("raise_exception(", StringComparison.Ordinal);
+        return raise >= 0 && before.IndexOf(") }}", raise, StringComparison.Ordinal) < 0;
+    }
+
+    /// <summary>Jinja comments {# ... #} replaced with spaces (newlines kept), so their apostrophes and text are never read as strings.</summary>
+    internal static string BlankComments(string template)
+    {
+        var chars = template.ToCharArray();
+        int i = 0;
+        while ((i = template.IndexOf("{#", i, StringComparison.Ordinal)) >= 0)
+        {
+            int end = template.IndexOf("#}", i + 2, StringComparison.Ordinal);
+            end = end < 0 ? template.Length : end + 2;
+            for (int k = i; k < end; k++) if (chars[k] != '\n') chars[k] = ' ';
+            i = end;
+        }
+        return new string(chars);
+    }
+
+    /// <summary>startswith('<tool_response>') and similar tag tests are routine, not trigger phrases.</summary>
+    private static bool TestsForTag(string template, int after)
+    {
+        int len = Math.Min(template.Length - after, 6);
+        if (len <= 0) return false;
+        var next = template.Substring(after, len).TrimStart();
+        return next.StartsWith("'<", StringComparison.Ordinal) || next.StartsWith("\"<", StringComparison.Ordinal);
+    }
+
+    private static bool Emitted(string template, int index)
+    {
+        var before = template[..index];
+        int open = before.LastIndexOf("{{", StringComparison.Ordinal);
+        if (open < 0) return false;
+        return open > before.LastIndexOf("}}", StringComparison.Ordinal) && open > before.LastIndexOf("%}", StringComparison.Ordinal);
     }
 
     private static bool IsFixedSystem(string template, int index, string literal)
     {
         if (literal.Length < 40 || !literal.Contains(' ')) return false;
+        if (!Emitted(template, index)) return false;
         int letters = literal.Count(char.IsLetter);
         if (letters < 20) return false;
         if (IsDateText(literal)) return false;

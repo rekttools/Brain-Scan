@@ -241,7 +241,16 @@ internal static class SettingsCheck
         Num("context_length", context, new[] { "max_position_embeddings" }, false, "A different context can make long answers break down.");
         Num("rope.freq_base", rope, new[] { "rope_theta", "rope_parameters.rope_theta" }, false, "A different rope base can make long answers break down.");
         Num("embedding_length", emb, new[] { "hidden_size" }, true);
-        Num("block_count", blocks, new[] { "num_hidden_layers" }, true);
+        double? blocksCompared = blocks;
+        if (blocks is long bl && JsonPick.TryNumPreferText(root, new[] { "num_hidden_layers" }, out var hidden, out _)
+            && JsonPick.TryNumPreferText(root, new[] { "mtp_num_hidden_layers", "num_nextn_predict_layers" }, out var mtp, out _)
+            && mtp > 0 && Math.Abs(bl - (hidden + mtp)) < 0.5)
+        {
+            // llama.cpp counts the extra next-token prediction (MTP) layers in block_count.
+            blocksCompared = hidden;
+            acc.Detail("block_count " + bl + " = " + JsonPick.Num(hidden) + " layers + " + JsonPick.Num(mtp) + " next-token prediction layer(s) in " + source + ".");
+        }
+        Num("block_count", blocksCompared, new[] { "num_hidden_layers" }, true);
         Num("feed_forward_length", ff, new[] { "intermediate_size" }, true);
         Num("head_count", heads, new[] { "num_attention_heads" }, true);
         Num("head_count_kv", headsKv, new[] { "num_key_value_heads" }, true);

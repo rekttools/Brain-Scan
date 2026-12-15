@@ -44,8 +44,10 @@ internal static class CheckCommand
 
         try
         {
-            IProgress<string>? progress = parsed.Json ? null : new LineProgress(stderr);
-            var report = ModelChecker.Run(parsed.Path ?? "", options, progress, ct);
+            var progress = parsed.Json ? null : new LineProgress(stderr, ReferenceEquals(stderr, Console.Error) && !Console.IsErrorRedirected);
+            ModelCheckReport report;
+            try { report = ModelChecker.Run(parsed.Path ?? "", options, progress, ct); }
+            finally { progress?.Finish(); }
             if (!string.IsNullOrWhiteSpace(report.Notice)) stderr.WriteLine(report.Notice);
             if (parsed.Json) stdout.WriteLine(CheckReportWriter.Json(report, CliApp.ToolVersion));
             else stdout.Write(CheckReportWriter.Text(report, parsed.Details, parsed.ShowTemplate));
@@ -157,10 +159,39 @@ internal static class CheckCommand
             ? v
             : throw new ArgumentException(flag + " needs a positive whole number.");
 
-    private sealed class LineProgress : IProgress<string>
+    /// <summary>
+    /// Progress on stderr. Per-tensor "Scanning ..." updates redraw one line on a live console and are
+    /// skipped in logs and pipes, so a 400-tensor model doesn't print 400 lines.
+    /// </summary>
+    internal sealed class LineProgress : IProgress<string>
     {
+        private static readonly System.Text.RegularExpressions.Regex Tick = new(@"^Scanning .+ \(\d+/\d+\)$");
         private readonly TextWriter _err;
-        public LineProgress(TextWriter err) => _err = err;
-        public void Report(string value) { if (!string.IsNullOrWhiteSpace(value)) _err.WriteLine(value); }
+        private readonly bool _live;
+        private int _pending;
+        public LineProgress(TextWriter err, bool live) { _err = err; _live = live; }
+        public void Report(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            lock (_err)
+            {
+                if (Tick.IsMatch(value))
+                {
+                    if (!_live) return;
+                    var line = value.Length > 100 ? value[..100] : value;
+                    _err.Write("\r" + line.PadRight(Math.Max(_pending, line.Length)));
+                    _pending = Math.Max(_pending, line.Length);
+                    return;
+                }
+                Finish();
+                _err.WriteLine(value);
+            }
+        }
+        public void Finish()
+        {
+            if (_pending == 0) return;
+            _err.Write("\r" + new string(' ', _pending) + "\r");
+            _pending = 0;
+        }
     }
 }

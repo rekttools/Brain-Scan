@@ -265,6 +265,19 @@ internal sealed class Accum
         else Detail(reason);
     }
 
+    /// <summary>Sets the check to Good even after a Warning, keeping the old reason as a detail. Never used to hide Bad.</summary>
+    public void ForceGood(string reason)
+    {
+        if (_set && _status == CheckStatus.Bad) return;
+        if (_set && _status == CheckStatus.Warning && !string.IsNullOrWhiteSpace(Result.Reason))
+            Result.Details.Insert(0, Result.Reason);
+        _status = CheckStatus.Good;
+        Result.Status = CheckStatus.Good;
+        Result.Reason = reason;
+        Result.WhatToDo = "";
+        _set = true;
+    }
+
     public void Detail(string line)
     {
         if (!string.IsNullOrWhiteSpace(line)) Result.Details.Add(line);

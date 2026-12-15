@@ -19,10 +19,11 @@ internal static class LoadCheck
             return acc.Result;
         }
 
-        acc.Good("This file uses a known architecture and known tensor types.");
         var arch = model.Arch;
+        bool knownArch = KnownArchitectures.Contains(arch);
+        acc.Good(knownArch ? "This file uses a known architecture and known tensor types." : "All tensor types are known.");
         if (!string.IsNullOrWhiteSpace(arch)) acc.Data("architecture", arch);
-        if (!KnownArchitectures.Contains(arch))
+        if (!knownArch)
             acc.Raise(CheckStatus.Warning, "Brain Scan doesn't know this architecture; your loader may need an update.",
                 "Update Ollama or llama.cpp and try again. An older loader often cannot read a new architecture.");
 
@@ -80,6 +81,8 @@ internal static class LoadCheck
             acc.Detail("Ollama loaded it and keep_alive 0 unloaded that load.");
             if (acc.Result.Status == CheckStatus.Good)
                 acc.SetGoodReason("Loaded in Ollama, then unloaded.");
+            else if (!knownArch && unknown is null && acc.Result.Status == CheckStatus.Warning)
+                acc.ForceGood("Loaded in Ollama, then unloaded. Brain Scan's list doesn't have this architecture yet, but your Ollama can load it.");
         }
         else
             acc.Raise(CheckStatus.Warning, "Ollama did not load it. " + (result.Error ?? "No error text."),

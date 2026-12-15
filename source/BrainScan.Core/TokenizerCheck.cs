@@ -7,7 +7,8 @@ namespace BrainScan.Core;
 /// <summary>Check 2. Vocab size, special-token ids, and an optional compare with the original tokenizer.</summary>
 internal static class TokenizerCheck
 {
-    private static readonly Regex Special = new(@"<\|[^|\s<>]{1,80}\|>|</?[A-Za-z_][^<>\s]{0,40}>", RegexOptions.CultureInvariant);
+    // Only real special-token shapes. Plain XML-style tags such as <tools> or <IMPORTANT> are ordinary text.
+    private static readonly Regex Special = new(@"<\|[^|\s<>]{1,80}\|>|<\uFF5C[^\uFF5C\s<>]{1,80}\uFF5C>|</?s>|<(?:bos|eos|pad|unk|start_of_turn|end_of_turn)>", RegexOptions.CultureInvariant);
     private static readonly string[] EndMarkers = { "end", "eos", "eot", "</s>", "im_end", "endoftext", "end_of_turn" };
 
     public static CheckResult Run(CheckContext ctx)
@@ -113,6 +114,8 @@ internal static class TokenizerCheck
                 "Check the eos or eot token. If it is not a real end marker, the model may keep writing.");
     }
 
+    private static bool IsEnd(string text) => EndMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase));
+
     private static long? Rows(ModelData model, string name)
     {
         var t = model.Health.Tensors.FirstOrDefault(t => t.Name == name);
@@ -212,7 +215,12 @@ internal static class TokenizerCheck
 
         var localEos = ctx.Model.Long("tokenizer.ggml.eos_token_id");
         var remoteEos = RemoteIds("eos_token_id");
-        if (localEos is long eos && remoteEos.Count > 0 && !remoteEos.Contains(eos))
+        bool localEosIsEnd = tokens is not null && localEos is long le && le >= 0 && le < tokens.Count && IsEnd(tokens[(int)le]);
+        if (localEos is long eos0 && remoteEos.Count > 0 && !remoteEos.Contains(eos0) && localEosIsEnd
+            && remoteEos.All(id => tokens is not null && id >= 0 && id < tokens.Count && IsEnd(tokens[(int)id])))
+            acc.Detail("This file ends turns with \"" + tokens![(int)eos0] + "\" (id " + eos0 + "). " + ctx.BaseRepo + " uses id " + string.Join(" or ", remoteEos)
+                + ". Both are real end markers in this vocab, which is normal for a chat version of a base model.");
+        else if (localEos is long eos && remoteEos.Count > 0 && !remoteEos.Contains(eos))
             acc.Raise(CheckStatus.Bad,
                 "The eos id is " + eos + " in this file and " + string.Join(" or ", remoteEos) + " in " + ctx.BaseRepo + ".",
                 "The end token does not match the original. Answers may never stop, or they may stop at the wrong time.");
@@ -253,6 +261,12 @@ internal static class TokenizerCheck
         if (string.IsNullOrEmpty(remote)) return;
         var local = tokens[(int)id.Value];
         if (string.Equals(local, remote, StringComparison.Ordinal)) return;
+        if (bad && IsEnd(local) && IsEnd(remote) && tokens.Contains(remote))
+        {
+            acc.Detail("The " + label + " token is \"" + local + "\" in this file and \"" + remote + "\" in " + source
+                + ". Both are end markers in this vocab, which is normal for a chat version of a base model.");
+            return;
+        }
         acc.Raise(bad ? CheckStatus.Bad : CheckStatus.Warning,
             "The " + label + " token is \"" + local + "\" in this file and \"" + remote + "\" in " + source + ".",
             bad ? "The end token text does not match the original. Answers may never stop."
