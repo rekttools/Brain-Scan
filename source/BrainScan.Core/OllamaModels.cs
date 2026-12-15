@@ -1,0 +1,149 @@
+using System.Text;
+using System.Text.Json;
+
+namespace BrainScan.Core;
+
+/// <summary>Reads one Ollama manifest and the blob files it names. Never lists a directory.</summary>
+public static class OllamaModels
+{
+    public const string ModelType = "application/vnd.ollama.image.model";
+    public const string ProjectorType = "application/vnd.ollama.image.projector";
+    public const string TemplateType = "application/vnd.ollama.image.template";
+    public const string SystemType = "application/vnd.ollama.image.system";
+    public const string ParamsType = "application/vnd.ollama.image.params";
+    public const string LicenseType = "application/vnd.ollama.image.license";
+
+    public sealed class Resolved
+    {
+        public required string WeightsPath { get; init; }
+        public required string ApiName { get; init; }
+        public string? Template { get; init; }
+        public string? System { get; init; }
+        public string? ProjectorPath { get; init; }
+        public string? SourceRepo { get; init; }
+    }
+
+    /// <summary>Maps a name to the manifest path relative to the models directory.</summary>
+    public static bool TryMap(string name, out string relativeManifest, out string apiName, out string? hfRepo)
+    {
+        relativeManifest = "";
+        apiName = "";
+        hfRepo = null;
+        var s = name.Trim().Trim('/');
+        if (s.Length == 0) return false;
+        const string hf = "hf.co/";
+        if (s.StartsWith(hf, StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = s[hf.Length..];
+            var colon = rest.LastIndexOf(':');
+            var tag = "latest";
+            if (colon > 0 && colon < rest.Length - 1) { tag = rest[(colon + 1)..]; rest = rest[..colon]; }
+            var parts = rest.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2 || tag.Length == 0) return false;
+            relativeManifest = Path.Combine(new[] { "manifests", "hf.co" }.Concat(parts).Append(tag).ToArray());
+            apiName = "hf.co/" + string.Join("/", parts) + ":" + tag;
+            hfRepo = string.Join("/", parts);
+            return true;
+        }
+        var c = s.LastIndexOf(':');
+        var model = s;
+        var modelTag = "latest";
+        if (c > 0 && c < s.Length - 1) { model = s[..c]; modelTag = s[(c + 1)..]; }
+        if (model.Length == 0 || model.Contains('/') || model.Contains('\\') || modelTag.Length == 0) return false;
+        relativeManifest = Path.Combine("manifests", "registry.ollama.ai", "library", model, modelTag);
+        apiName = model + ":" + modelTag;
+        return true;
+    }
+
+    public static IReadOnlyList<string> Roots(CheckOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.OllamaModelsDir)) return new[] { options.OllamaModelsDir };
+        var env = Environment.GetEnvironmentVariable("OLLAMA_MODELS");
+        if (!string.IsNullOrWhiteSpace(env)) return new[] { env };
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (OperatingSystem.IsLinux())
+            return new[] { Path.Combine(home, ".ollama", "models"), "/usr/share/ollama/.ollama/models" };
+        return new[] { Path.Combine(home, ".ollama", "models") };
+    }
+
+    public static Resolved Resolve(CheckOptions options)
+    {
+        var name = options.OllamaName?.Trim() ?? "";
+        if (!TryMap(name, out var relative, out var api, out var repo))
+            throw new ArgumentException("The Ollama model name is not one Brain Scan understands. Use NAME, NAME:TAG, or hf.co/USER/REPO:TAG.");
+        string? manifest = null;
+        string? root = null;
+        foreach (var candidate in Roots(options))
+        {
+            var path = Path.Combine(candidate, relative);
+            if (File.Exists(path)) { manifest = path; root = candidate; break; }
+        }
+        if (manifest is null || root is null)
+            throw new FileNotFoundException("Ollama model '" + api + "' was not found.");
+
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(File.ReadAllText(manifest)); }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        { throw new InvalidDataException("The Ollama manifest for '" + api + "' could not be read."); }
+        using (doc)
+        {
+            if (!doc.RootElement.TryGetProperty("layers", out var layers) || layers.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("The Ollama manifest for '" + api + "' has no layers.");
+            string? weights = null, projector = null, template = null, system = null;
+            foreach (var layer in layers.EnumerateArray())
+            {
+                var path = BlobPath(root, layer, out var media);
+                if (path is null || media is null) continue;
+                if (media == ModelType) weights = path;
+                else if (media == ProjectorType) projector = path;
+                else if (media == TemplateType) template = path;
+                else if (media == SystemType) system = path;
+            }
+            if (weights is null || !File.Exists(weights))
+                throw new FileNotFoundException("Ollama model '" + api + "' has no weight file. The manifest was found, but its model blob is missing.");
+            return new Resolved
+            {
+                WeightsPath = weights,
+                ApiName = api,
+                ProjectorPath = projector is not null && File.Exists(projector) ? projector : null,
+                Template = ReadLayer(template),
+                System = ReadLayer(system),
+                SourceRepo = repo,
+            };
+        }
+    }
+
+    private static string? BlobPath(string root, JsonElement layer, out string? media)
+    {
+        media = null;
+        if (!layer.TryGetProperty("mediaType", out var mt) || mt.ValueKind != JsonValueKind.String) return null;
+        media = mt.GetString();
+        if (!layer.TryGetProperty("digest", out var digestEl) || digestEl.ValueKind != JsonValueKind.String) return null;
+        var digest = digestEl.GetString() ?? "";
+        const string prefix = "sha256:";
+        var hex = digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? digest[prefix.Length..] : digest;
+        if (hex.Length == 0) return null;
+        return Path.Combine(root, "blobs", "sha256-" + hex);
+    }
+
+    private static string? ReadLayer(string? path)
+    {
+        if (path is null || !File.Exists(path)) return null;
+        try
+        {
+            const int max = 2 * 1024 * 1024;
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            int n = (int)Math.Min(fs.Length, max);
+            var buf = new byte[n];
+            int got = 0;
+            while (got < n)
+            {
+                int k = fs.Read(buf, got, n - got);
+                if (k == 0) break;
+                got += k;
+            }
+            return Encoding.UTF8.GetString(buf, 0, got);
+        }
+        catch (IOException) { return null; }
+    }
+}

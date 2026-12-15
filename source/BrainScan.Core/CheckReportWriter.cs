@@ -1,0 +1,216 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace BrainScan.Core;
+
+/// <summary>Human, Markdown, and JSON output for <see cref="ModelChecker"/>. No full paths.</summary>
+public static class CheckReportWriter
+{
+    public const string MalwareNote =
+        "Why there's no malware check: a GGUF file can't run code on its own. The real risk spots are the chat template (check 3) and the program that loads the file. Keep Ollama and llama.cpp up to date.";
+
+    public static int ExitCode(ModelCheckReport report) => report.Overall switch
+    {
+        CheckStatus.Warning => 1,
+        CheckStatus.Bad => 2,
+        _ => 0,
+    };
+
+    public static string Text(ModelCheckReport report, bool details, bool showTemplate)
+    {
+        var sb = new StringBuilder();
+        sb.Append("Brain Scan check: ").AppendLine(report.Health.DisplayName);
+        sb.Append("Overall: ").Append(Word(report.Overall));
+        int n = report.ProblemCount;
+        if (n == 1) sb.Append(" (1 thing to look at)");
+        else if (n > 1) sb.Append(" (").Append(n.ToString(CultureInfo.InvariantCulture)).Append(" things to look at)");
+        sb.AppendLine();
+        Row(sb, HealthStatus(report.Health), null, "File health", HealthReason(report.Health), "", false);
+        if (details)
+        {
+            foreach (var f in report.Health.Findings.Where(f => f.Severity > Severity.Info))
+                sb.Append("      ").AppendLine(f.Message);
+        }
+        foreach (var c in report.Checks)
+            Row(sb, c.Status, c.Number, c.Title, c.Reason, c.WhatToDo, details ? true : false, details ? c : null);
+        if (showTemplate)
+        {
+            sb.AppendLine();
+            if (report.Templates.Count == 0) sb.AppendLine("No chat template to show.");
+            foreach (var t in report.Templates)
+            {
+                sb.Append(t.Source).Append(" (").Append(t.Text.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters, SHA-256 ").Append(t.Sha256).AppendLine("):");
+                sb.AppendLine(TemplateCheck.ShowHidden(t.Text));
+            }
+        }
+        sb.AppendLine();
+        sb.AppendLine(MalwareNote);
+        return sb.ToString();
+    }
+
+    public static string Markdown(ModelCheckReport report, string toolVersion)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("# Brain Scan check");
+        sb.AppendLine();
+        sb.Append("Tool: ").Append(toolVersion).Append(". Model: ").AppendLine(report.Health.DisplayName);
+        sb.Append("Overall: ").AppendLine(Word(report.Overall));
+        sb.AppendLine();
+        sb.Append("- **File health** (").Append(Word(HealthStatus(report.Health))).Append("): ").AppendLine(HealthReason(report.Health));
+        foreach (var c in report.Checks)
+        {
+            sb.Append("- **").Append(c.Number).Append(" ").Append(c.Title).Append("** (").Append(Word(c.Status)).Append("): ").AppendLine(c.Reason);
+            if (!string.IsNullOrWhiteSpace(c.WhatToDo))
+                sb.Append("  - What to do: ").AppendLine(c.WhatToDo);
+            foreach (var d in c.Details) sb.Append("  - ").AppendLine(d);
+            foreach (var kv in c.Data) sb.Append("  - ").Append(kv.Key).Append(": ").AppendLine(kv.Value);
+        }
+        if (report.Templates.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Chat templates");
+            foreach (var t in report.Templates)
+            {
+                sb.AppendLine();
+                sb.Append("### ").Append(t.Source).Append(" (").Append(t.Text.Length.ToString(CultureInfo.InvariantCulture)).AppendLine(" characters)");
+                sb.AppendLine();
+                sb.AppendLine("```text");
+                sb.AppendLine(TemplateCheck.ShowHidden(t.Text));
+                sb.AppendLine("```");
+            }
+        }
+        sb.AppendLine();
+        sb.AppendLine(MalwareNote);
+        return sb.ToString();
+    }
+
+    public static string Json(ModelCheckReport report, string toolVersion)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+        {
+            w.WriteStartObject();
+            w.WriteString("tool", toolVersion);
+            w.WriteString("name", report.Health.DisplayName);
+            w.WriteString("overall", Word(report.Overall));
+            w.WriteString("notice", report.Notice ?? "");
+            w.WriteString("malware_note", MalwareNote);
+            WriteHealth(w, report.Health);
+            w.WriteStartArray("checks");
+            foreach (var c in report.Checks)
+            {
+                w.WriteStartObject();
+                w.WriteNumber("number", c.Number);
+                w.WriteString("id", c.Id);
+                w.WriteString("title", c.Title);
+                w.WriteString("status", Word(c.Status));
+                w.WriteString("reason", c.Reason);
+                w.WriteString("what_to_do", c.WhatToDo);
+                w.WriteStartArray("details");
+                foreach (var d in c.Details) w.WriteStringValue(d);
+                w.WriteEndArray();
+                w.WriteStartObject("data");
+                foreach (var kv in c.Data) w.WriteString(kv.Key, kv.Value);
+                w.WriteEndObject();
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteStartArray("templates");
+            foreach (var t in report.Templates)
+            {
+                w.WriteStartObject();
+                w.WriteString("source", t.Source);
+                w.WriteString("sha256", t.Sha256);
+                w.WriteNumber("length", t.Text.Length);
+                w.WriteString("text", t.Text);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static void WriteHealth(Utf8JsonWriter w, ModelReport health)
+    {
+        w.WriteStartObject("health");
+        w.WriteString("verdict", ReportWriter.VerdictWord(health.Verdict));
+        w.WriteString("mode", health.Mode.ToString().ToLowerInvariant());
+        w.WriteNumber("size_bytes", health.TotalBytes);
+        w.WriteNumber("bytes_read", health.BytesRead);
+        w.WriteNumber("tensor_count", health.Tensors.Count);
+        w.WriteNumber("seconds", Math.Round(health.Elapsed.TotalSeconds, 3));
+        w.WriteStartArray("files");
+        foreach (var f in health.Files)
+        {
+            w.WriteStartObject();
+            w.WriteString("name", Path.GetFileName(f.Path));
+            w.WriteNumber("size_bytes", f.Length);
+            w.WriteBoolean("header_ok", f.HeaderOk);
+            if (f.Sha256 is not null) w.WriteString("sha256", f.Sha256);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        w.WriteStartArray("findings");
+        foreach (var f in health.Ordered)
+        {
+            w.WriteStartObject();
+            w.WriteString("severity", f.Severity.ToString().ToLowerInvariant());
+            w.WriteString("code", f.Code);
+            if (f.Tensor is not null) w.WriteString("tensor", f.Tensor);
+            if (f.File is not null) w.WriteString("file", Path.GetFileName(f.File));
+            w.WriteString("message", f.Message);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        w.WriteEndObject();
+    }
+
+    private static void Row(StringBuilder sb, CheckStatus status, int? number, string title, string reason, string what, bool details, CheckResult? check = null)
+    {
+        sb.Append("  ").Append(Tag(status).PadRight(14));
+        sb.Append(number is int n ? n.ToString(CultureInfo.InvariantCulture).PadLeft(2) : "  ");
+        sb.Append("  ").Append(title.PadRight(18)).AppendLine(reason);
+        if (!string.IsNullOrWhiteSpace(what) && status is CheckStatus.Warning or CheckStatus.Bad)
+            sb.Append("  ").Append("".PadRight(36)).Append("What to do: ").AppendLine(what);
+        if (details && check is not null)
+        {
+            foreach (var d in check.Details)
+                sb.Append("  ").Append("".PadRight(36)).AppendLine(d);
+            foreach (var kv in check.Data)
+                sb.Append("  ").Append("".PadRight(36)).Append(kv.Key).Append(": ").AppendLine(kv.Value);
+        }
+    }
+
+    private static string Tag(CheckStatus status) => status switch
+    {
+        CheckStatus.Good => "[GOOD]",
+        CheckStatus.Warning => "[WARNING]",
+        CheckStatus.Bad => "[BAD]",
+        _ => "[NOT CHECKED]",
+    };
+
+    public static string Word(CheckStatus status) => status switch
+    {
+        CheckStatus.Good => "GOOD",
+        CheckStatus.Warning => "WARNING",
+        CheckStatus.Bad => "BAD",
+        _ => "NOT_CHECKED",
+    };
+
+    private static CheckStatus HealthStatus(ModelReport health) => health.Verdict switch
+    {
+        Verdict.Warning => CheckStatus.Warning,
+        Verdict.Bad => CheckStatus.Bad,
+        _ => CheckStatus.Good,
+    };
+
+    private static string HealthReason(ModelReport health)
+    {
+        if (health.Verdict == Verdict.Good) return "No broken weights or damage found.";
+        var severity = health.Verdict == Verdict.Bad ? Severity.Bad : Severity.Warning;
+        var finding = health.Findings.FirstOrDefault(f => f.Severity == severity);
+        return finding?.Message ?? "The file has a problem.";
+    }
+}

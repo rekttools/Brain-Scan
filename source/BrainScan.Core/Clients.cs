@@ -1,0 +1,325 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+
+namespace BrainScan.Core;
+
+/// <summary>One GET. Failures are returned, never thrown.</summary>
+public interface IHubClient
+{
+    HubGet Get(string url, CancellationToken ct);
+}
+
+public sealed class HubGet
+{
+    public bool Ok { get; init; }
+    public int Status { get; init; }
+    public string? Body { get; init; }
+    public string? Error { get; init; }
+}
+
+/// <summary>GETs public hub files. Timeout defaults to 10 seconds. Sends no model, hash, or path.</summary>
+public sealed class HttpHubClient : IHubClient, IDisposable
+{
+    private readonly HttpClient _http;
+
+    public HttpHubClient(int timeoutSeconds = 10)
+    {
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.0");
+    }
+
+    public HubGet Get(string url, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            using var resp = _http.Send(req, ct);
+            using var stream = resp.Content.ReadAsStream(ct);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var body = reader.ReadToEnd();
+            if (!resp.IsSuccessStatusCode)
+                return new HubGet { Status = (int)resp.StatusCode, Body = body, Error = "The server returned " + (int)resp.StatusCode + "." };
+            return new HubGet { Ok = true, Status = (int)resp.StatusCode, Body = body };
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
+        {
+            return new HubGet { Error = "Couldn't reach the server." };
+        }
+    }
+
+    public void Dispose() => _http.Dispose();
+}
+
+public interface IOllamaClient
+{
+    string Host { get; }
+    /// <summary>Set when the host is not on this machine.</summary>
+    string? Notice { get; }
+    OllamaVersionResult GetVersion(CancellationToken ct);
+    OllamaPsResult GetRunning(CancellationToken ct);
+    OllamaGenerateResult Generate(OllamaGenerateRequest request, CancellationToken ct);
+}
+
+public sealed class OllamaVersionResult
+{
+    public bool Ok { get; init; }
+    public string? Version { get; init; }
+    public string? Error { get; init; }
+}
+
+public sealed class OllamaPsResult
+{
+    public bool Ok { get; init; }
+    public List<string> Models { get; init; } = new();
+    public string? Error { get; init; }
+}
+
+public sealed class OllamaGenerateRequest
+{
+    public required string Model { get; init; }
+    public required string Prompt { get; init; }
+    public int NumCtx { get; init; } = 32768;
+    public int NumPredict { get; init; } = 200;
+    public int Seed { get; init; }
+    public double Temperature { get; init; }
+    public bool ThinkFalse { get; init; } = true;
+    /// <summary>When true, the body includes keep_alive 0 so only a load we started is unloaded.</summary>
+    public bool KeepAliveZero { get; init; }
+}
+
+public sealed class OllamaGenerateResult
+{
+    public bool Ok { get; init; }
+    public string Response { get; init; } = "";
+    public string? DoneReason { get; init; }
+    public string? Error { get; init; }
+}
+
+/// <summary>Loopback unless an explicit host is passed. Only /api/version, /api/ps and /api/generate.</summary>
+public static class OllamaHosts
+{
+    public static Uri Resolve(string? explicitHost, out string? notice)
+    {
+        notice = null;
+        if (!string.IsNullOrWhiteSpace(explicitHost))
+        {
+            var u = Parse(explicitHost);
+            if (!IsLoopback(u))
+                notice = "This Ollama host is not on this machine. Prompts and answers are sent there, and only there.";
+            return u;
+        }
+        var env = Environment.GetEnvironmentVariable("OLLAMA_HOST");
+        if (!string.IsNullOrWhiteSpace(env))
+        {
+            try
+            {
+                var u = Parse(env);
+                if (IsLoopback(u)) return u;
+            }
+            catch (ArgumentException) { }
+        }
+        return new Uri("http://127.0.0.1:11434");
+    }
+
+    public static bool IsLoopback(Uri u)
+    {
+        if (u.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        if (IPAddress.TryParse(u.Host.Trim('[', ']'), out var ip)) return IPAddress.IsLoopback(ip);
+        return false;
+    }
+
+    public static Uri Parse(string text)
+    {
+        var s = text.Trim();
+        if (!s.Contains("://", StringComparison.Ordinal)) s = "http://" + s;
+        if (!Uri.TryCreate(s, UriKind.Absolute, out var u) || string.IsNullOrEmpty(u.Host))
+            throw new ArgumentException("The Ollama host is not a valid address.");
+        return u;
+    }
+}
+
+public sealed class HttpOllamaClient : IOllamaClient, IDisposable
+{
+    private readonly HttpClient _http;
+    public string Host { get; }
+    public string? Notice { get; }
+
+    public HttpOllamaClient(string? explicitHost, int timeoutSeconds = 10)
+    {
+        var uri = OllamaHosts.Resolve(explicitHost, out var notice);
+        Notice = notice;
+        Host = uri.GetLeftPart(UriPartial.Authority);
+        _http = new HttpClient { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
+    }
+
+    public OllamaVersionResult GetVersion(CancellationToken ct)
+    {
+        var (ok, status, body, err) = Send(HttpMethod.Get, "/api/version", null, ct);
+        if (!ok) return new OllamaVersionResult { Error = err ?? "Couldn't reach Ollama." };
+        try
+        {
+            using var doc = JsonDocument.Parse(body ?? "");
+            var version = doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
+            return new OllamaVersionResult { Ok = !string.IsNullOrWhiteSpace(version), Version = version, Error = version is null ? "Ollama sent no version." : null };
+        }
+        catch (JsonException) { return new OllamaVersionResult { Error = "Ollama sent a version Brain Scan could not read." }; }
+    }
+
+    public OllamaPsResult GetRunning(CancellationToken ct)
+    {
+        var (ok, _, body, err) = Send(HttpMethod.Get, "/api/ps", null, ct);
+        if (!ok) return new OllamaPsResult { Error = err ?? "Couldn't reach Ollama." };
+        try
+        {
+            var names = new List<string>();
+            using var doc = JsonDocument.Parse(body ?? "");
+            if (doc.RootElement.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in models.EnumerateArray())
+                {
+                    string? name = null;
+                    if (m.TryGetProperty("name", out var n)) name = n.GetString();
+                    else if (m.TryGetProperty("model", out var n2)) name = n2.GetString();
+                    if (!string.IsNullOrWhiteSpace(name)) names.Add(name);
+                }
+            }
+            return new OllamaPsResult { Ok = true, Models = names };
+        }
+        catch (JsonException) { return new OllamaPsResult { Error = "Ollama sent a process list Brain Scan could not read." }; }
+    }
+
+    public OllamaGenerateResult Generate(OllamaGenerateRequest request, CancellationToken ct)
+    {
+        var body = WriteGenerate(request, think: request.ThinkFalse);
+        var (ok, status, text, err) = Send(HttpMethod.Post, "/api/generate", body, ct);
+        if (!ok && request.ThinkFalse && status == 400 && (text?.Contains("think", StringComparison.OrdinalIgnoreCase) ?? false))
+        {
+            body = WriteGenerate(request, think: false);
+            (ok, status, text, err) = Send(HttpMethod.Post, "/api/generate", body, ct);
+        }
+        if (!ok) return new OllamaGenerateResult { Error = PlainError(text, err) };
+        try
+        {
+            using var doc = JsonDocument.Parse(text!);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String)
+                return new OllamaGenerateResult { Error = e.GetString() };
+            var response = root.TryGetProperty("response", out var r) ? r.GetString() ?? "" : "";
+            var done = root.TryGetProperty("done_reason", out var d) ? d.GetString() : null;
+            return new OllamaGenerateResult { Ok = true, Response = response, DoneReason = done };
+        }
+        catch (JsonException) { return new OllamaGenerateResult { Error = "Ollama sent an answer Brain Scan could not read." }; }
+    }
+
+    private (bool Ok, int Status, string? Body, string? Error) Send(HttpMethod method, string path, byte[]? body, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(method, path);
+            if (body is not null) req.Content = new ByteArrayContent(body) { Headers = { { "Content-Type", "application/json" } } };
+            using var resp = _http.Send(req, ct);
+            using var stream = resp.Content.ReadAsStream(ct);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var text = reader.ReadToEnd();
+            if (!resp.IsSuccessStatusCode)
+                return (false, (int)resp.StatusCode, text, "Ollama returned " + (int)resp.StatusCode + ".");
+            return (true, (int)resp.StatusCode, text, null);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
+        {
+            return (false, 0, null, "Couldn't reach Ollama on this machine.");
+        }
+    }
+
+    private static byte[] WriteGenerate(OllamaGenerateRequest request, bool think)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteString("model", request.Model);
+            w.WriteString("prompt", request.Prompt);
+            w.WriteBoolean("stream", false);
+            if (think) w.WriteBoolean("think", false);
+            if (request.KeepAliveZero) w.WriteNumber("keep_alive", 0);
+            w.WriteStartObject("options");
+            w.WriteNumber("temperature", request.Temperature);
+            w.WriteNumber("seed", request.Seed);
+            w.WriteNumber("num_ctx", request.NumCtx);
+            w.WriteNumber("num_predict", request.NumPredict);
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+        return ms.ToArray();
+    }
+
+    private static string PlainError(string? body, string? fallback)
+    {
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String)
+                    return e.GetString() ?? fallback ?? "Ollama refused the request.";
+            }
+            catch (JsonException) { }
+        }
+        return fallback ?? "Ollama refused the request.";
+    }
+
+    public void Dispose() => _http.Dispose();
+}
+
+public interface IProcessRunner
+{
+    ProcessResult Run(string fileName, string arguments, int timeoutMs, CancellationToken ct);
+}
+
+public sealed class ProcessResult
+{
+    public bool Ok { get; init; }
+    public bool TimedOut { get; init; }
+    public int ExitCode { get; init; }
+    public string Output { get; init; } = "";
+    public string? Error { get; init; }
+}
+
+/// <summary>Runs a version probe. Failures are returned, never thrown. Timeout is the caller's.</summary>
+public sealed class ProcessRunner : IProcessRunner
+{
+    public ProcessResult Run(string fileName, string arguments, int timeoutMs, CancellationToken ct)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(fileName, arguments)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var p = new Process { StartInfo = psi };
+            if (!p.Start()) return new ProcessResult { Error = "not found" };
+            var outTask = p.StandardOutput.ReadToEndAsync(ct);
+            var errTask = p.StandardError.ReadToEndAsync(ct);
+            if (!p.WaitForExit(Math.Max(1, timeoutMs)))
+            {
+                try { p.Kill(entireProcessTree: true); } catch (Exception) { }
+                return new ProcessResult { TimedOut = true, Error = fileName + " did not finish in time." };
+            }
+            p.WaitForExit();
+            string text;
+            try { text = (outTask.GetAwaiter().GetResult() + "\n" + errTask.GetAwaiter().GetResult()).Trim(); }
+            catch (Exception) { text = ""; }
+            return new ProcessResult { Ok = p.ExitCode == 0, ExitCode = p.ExitCode, Output = text };
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            return new ProcessResult { Error = "not found" };
+        }
+    }
+}
