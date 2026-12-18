@@ -113,7 +113,9 @@ public static class HealthScanner
         }
         catch (GgufFormatException ex)
         {
-            report.Add(Severity.Bad, ex.Truncated ? "truncated-header" : "header", ex.Message, file: name);
+            var nonGguf = ex.Message.StartsWith("Not a GGUF file", StringComparison.Ordinal) ? BinarySafety.InspectNonGgufFile(path) : null;
+            if (nonGguf is not null) report.Add(Severity.Bad, nonGguf.Value.Code, nonGguf.Value.Message, file: name);
+            else report.Add(Severity.Bad, ex.Truncated ? "truncated-header" : "header", ex.Message, file: name);
             if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, ct);
             return null;
         }
@@ -123,6 +125,14 @@ public static class HealthScanner
         fr.DataOffset = g.DataOffset;
         fr.Alignment = g.Alignment;
         foreach (var n in g.HeaderNotes) report.Add(Severity.Warning, "header-note", n, file: name);
+        foreach (var k in g.DuplicateMetadataKeys.Distinct(StringComparer.Ordinal))
+            report.Add(Severity.Bad, "duplicate-metadata", $"Metadata key '{k}' appears more than once. Duplicate keys can cause parser confusion between loaders.", file: name);
+        foreach (var k in g.NullByteMetadataKeys.Distinct(StringComparer.Ordinal))
+            report.Add(Severity.Bad, "null-byte-metadata", $"Metadata entry '{k}' contains a null byte (\\0), which can truncate C strings in native loaders.", file: name);
+        foreach (var k in g.ControlCharMetadataKeys.Distinct(StringComparer.Ordinal))
+            report.Add(Severity.Warning, "control-char-metadata", $"Metadata entry '{k}' contains unexpected control characters.", file: name);
+        foreach (var k in g.OversizedMetadataKeys.Distinct(StringComparer.Ordinal))
+            report.Add(Severity.Warning, "oversized-metadata", $"Metadata entry '{k}' is unusually large (possible parser DoS or hidden data).", file: name);
         if (g.Tensors.Count == 0)
             report.Add(Severity.Warning, "no-tensors", "This file has no weights in it (vocab-only or damaged).", file: name);
 
@@ -156,6 +166,12 @@ public static class HealthScanner
             if (t.RelativeOffset % g.Alignment != 0)
                 report.Add(Severity.Bad, "misaligned", $"Its data offset is not a multiple of the file's {g.Alignment}-byte alignment. Loaders will reject or misread it.", t.Name, name);
 
+            if (t.RelativeOffset > (ulong)long.MaxValue - (ulong)g.DataOffset || size.Value > long.MaxValue - start)
+            {
+                report.Add(Severity.Bad, "offset-overflow", "Its data offset or size overflows 64-bit bounds. The header is damaged or crafted.", t.Name, name);
+                tr.Missing = true;
+                continue;
+            }
             long end = start + size.Value;
             placed.Add((t, start, end));
             if (end > length)
@@ -181,9 +197,14 @@ public static class HealthScanner
         if (placed.Count > 0 && missingTensors == 0)
         {
             long lastEnd = placed.Max(p => p.End);
-            long extra = length - GgufFile.AlignUp(lastEnd, g.Alignment);
+            long alignedEnd = GgufFile.AlignUp(lastEnd, g.Alignment);
+            long extra = length - alignedEnd;
             if (extra > 0)
-                report.Add(Severity.Warning, "extra-bytes", $"There are {Fmt.Bytes(extra)} of extra data after the last tensor. The file may have been joined or written wrong.", file: name);
+            {
+                var threat = BinarySafety.InspectTrailingBytes(path, alignedEnd, extra);
+                if (threat is not null) report.Add(Severity.Bad, "trailing-payload", $"Suspicious appended data ({Fmt.Bytes(extra)}) after the last tensor: found {threat}.", file: name);
+                else report.Add(Severity.Warning, "extra-bytes", $"There are {Fmt.Bytes(extra)} of extra data after the last tensor. The file may have been joined or written wrong.", file: name);
+            }
         }
 
         // ---- Tail of zeros (pre-sized file from an unfinished download) ----

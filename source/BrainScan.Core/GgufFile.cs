@@ -97,6 +97,10 @@ public sealed class GgufFile
     public long HeaderEnd { get; private set; }
     public long FileLength { get; private set; }
     public List<string> HeaderNotes { get; } = new();
+    public List<string> DuplicateMetadataKeys { get; } = new();
+    public List<string> NullByteMetadataKeys { get; } = new();
+    public List<string> ControlCharMetadataKeys { get; } = new();
+    public List<string> OversizedMetadataKeys { get; } = new();
 
     /// <summary>tokenizer.ggml.tokens when a read asked to keep them and the list fit the cap.</summary>
     public IReadOnlyList<string>? TokenizerTokens { get; private set; }
@@ -156,7 +160,21 @@ public sealed class GgufFile
             var key = r.Str();
             var type = (GgufValueType)r.U32();
             var value = r.Value(type, depth: 0, key);
-            if (!g.Metadata.TryAdd(key, value)) g.HeaderNotes.Add($"Metadata key '{key}' appears more than once.");
+            if (key.Contains('\0')) g.NullByteMetadataKeys.Add(key.Replace("\0", "\\0"));
+            else if (HasBadControlChar(key)) g.ControlCharMetadataKeys.Add(key);
+            if (value is string sv)
+            {
+                if (sv.Contains('\0')) g.NullByteMetadataKeys.Add(key);
+                else if (key != "tokenizer.chat_template" && !key.StartsWith("tokenizer.chat_template.", StringComparison.Ordinal) && HasBadControlChar(sv))
+                    g.ControlCharMetadataKeys.Add(key);
+                if (sv.Length > 1024 * 1024 && !key.StartsWith("tokenizer.", StringComparison.Ordinal))
+                    g.OversizedMetadataKeys.Add(key + " (" + sv.Length + " chars)");
+            }
+            else if (value is GgufArraySummary arr && arr.Count > 1_000_000 && !key.StartsWith("tokenizer.", StringComparison.Ordinal))
+            {
+                g.OversizedMetadataKeys.Add(key + " (" + arr.Count + " items)");
+            }
+            if (!g.Metadata.TryAdd(key, value)) g.DuplicateMetadataKeys.Add(key);
         }
 
         if (g.Metadata.TryGetValue("general.alignment", out var al))
@@ -183,7 +201,18 @@ public sealed class GgufFile
         return g;
     }
 
-    public static long AlignUp(long v, long alignment) => (v + alignment - 1) / alignment * alignment;
+    public static long AlignUp(long v, long alignment)
+    {
+        if (alignment <= 0) throw new GgufFormatException("Invalid alignment value.");
+        try { return checked((v + alignment - 1) / alignment * alignment); }
+        catch (OverflowException) { throw new GgufFormatException("Header alignment calculation overflowed. The header is damaged."); }
+    }
+    private static bool HasBadControlChar(string s)
+    {
+        foreach (char c in s)
+            if ((c < 0x20 && c is not ('\n' or '\r' or '\t')) || c == 0x7F) return true;
+        return false;
+    }
 
     private sealed class HeaderReader
     {

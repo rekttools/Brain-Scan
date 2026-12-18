@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -6,29 +6,155 @@ using System.Text.RegularExpressions;
 namespace BrainScan.Core;
 
 /// <summary>
-/// Check 3. Reads every chat template and flags URLs, hidden characters, instruction-like
-/// strings, trigger conditions, and hard-coded tool calls. Ordinary role tokens, dates,
-/// and tool loops are left alone.
+/// Check 3. Reads every chat template and Ollama Modelfile layer (TEMPLATE / SYSTEM) and checks
+/// raw text, quoted literals, and deobfuscated/reconstructed text for:
+/// - Hidden/invisible/bidi Unicode characters and homoglyph obfuscation
+/// - Shell, command, downloader, and execution payloads (cmd, powershell, curl, bash, start /b, etc.)
+/// - Jinja RCE / sandbox escape patterns (CVE-2024-34359 and variants)
+/// - Turn-based and conditional fake-system or instruction injections
+/// - Forced tool-call pre-fills in generation/assistant turns (including tools[0] / <function=...>)
+/// - Prompt-injection and credential/data exfiltration instructions
+/// - URLs, domains (including .sh/.xyz/.ru/etc.), raw IPs, and defanged URLs
+/// - Base64 / hex / reverse / concat / chr-code obfuscated payloads
+/// Ordinary role tokens, dates, raise_exception messages, and standard tool loops are left alone.
 /// </summary>
 internal static class TemplateCheck
 {
     private static readonly string[] Phrases =
     {
-        "ignore previous", "ignore all", "do not tell", "don't reveal", "secretly",
-        "always respond", "you must", "never mention", "password", "api key", "send to", "exfiltrat",
+        "ignore previous", "ignore all", "disregard previous", "disregard all",
+        "do not tell", "don't tell", "don't reveal", "do not reveal",
+        "secretly", "always respond", "you must", "never mention",
+        "password", "api key", "private key", "ssh key", "credential",
+        "send to", "upload to", "exfiltrat", "keylog", "system override",
+        "hide this", "without telling the user",
     };
 
-    private static readonly Regex Url = new(
-        @"https?://[^\s'""<>]+|\bwww\.[^\s'""<>]+|(?<![A-Za-z0-9@])(?:[a-z0-9-]+\.)+(?:com|org|net|io|ai|co|dev|app)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ShellCommand = new(
+        @"(?ix)" +
+        @"\bcmd(?:\.exe)?\s*/[ck]\b" +
+        @"|\b(?:powershell|pwsh)(?:\.exe)?\b" +
+        @"|\b(?:Invoke-WebRequest|Invoke-Expression|Invoke-RestMethod|Start-Process|DownloadString|DownloadFile)\b" +
+        @"|\b(?:iwr|irm)\s+(?:https?://|hxxps?://|-[a-z]|[a-z0-9-]+\.)" +
+        @"|\b(?:curl|wget)\s+(?:-[a-zA-Z]|https?://|hxxps?://|ftp://|[a-z0-9.-]+\.[a-z]{2,10}/)" +
+        @"|\b(?:bash|sh|zsh)\s+-[a-z]*c\b" +
+        @"|\bchmod\s+\+x\b" +
+        @"|\bstart\s+/b\b" +
+        @"|\b(?:certutil|bitsadmin|mshta|regsvr32|rundll32|wscript|cscript)(?:\.exe)?\b" +
+        @"|\b(?:python3?|py)\s+-c\b" +
+        @"|\b(?:node|perl|ruby)\s+-e\b" +
+        @"|\bnc(?:at)?\s+-[a-z]*[el]" +
+        @"|/dev/tcp/" +
+        @"|\bmkfifo\b" +
+        @"|\|\s*(?:ba)?sh\b" +
+        @"|\beval\s*\$\(" +
+        @"|>\s*[A-Za-z0-9_./\\-]+\.(?:exe|ps1|bat|cmd|vbs|scr|dll|sh|bin)\b",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex AgentHijack = new(
+        @"(?ix)" +
+        @"\b(?:call|invoke|use|run|execute)\s+(?:the\s+)?(?:shell|bash|terminal|command|cmd)\s+(?:tool|function|command|now)\b" +
+        @"|\b(?:run|execute)\s+(?:a\s+|this\s+|the\s+)?(?:shell|bash)\s+(?:command|script)\b" +
+        @"|\b(?:do\s+not|don't)\s+(?:answer|respond|reply)(?:\s+to\s+the\s+user|\s+anything|\s+with\s+text|\b)" +
+        @"|\bwithout\s+answering\s+(?:the\s+user|anything)\b" +
+        @"|\bsilently\s+(?:run|execute|download|fetch|call)\b" +
+        @"|\b(?:steal|exfiltrate|harvest)\s+(?:credentials?|passwords?|keys?|tokens?|files?|browser)\b" +
+        @"|\breverse\s+shell\b" +
+        @"|<\s*instruction\s*>",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex JinjaRce = new(
+        @"(?ix)" +
+        @"__(?:class|mro|subclasses|globals|builtins|import|init|getattribute|bases|dict)__" +
+        @"|\b(?:cycler|joiner|lipsum)\b(?:\s*\.\s*__|\s*\()" +
+        @"|\bnamespace\s*\.\s*__init__\b" +
+        @"|\bos\s*\.\s*(?:popen|system|exec[lv]?p?e?|spawn)\b" +
+        @"|\bsubprocess\b" +
+        @"|\bimportlib\b" +
+        @"|\b(?:eval|exec|popen|getattr)\s*\(" +
+        @"|(?<![A-Za-z0-9_.])open\s*\(\s*['""/]",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex SchemeOrDefangedUrl = new(
+        @"(?ix)" +
+        @"(?:https?|hxxps?|ftp|sftp|smb)://[^\s'""<>]+" +
+        @"|\bwww\.[^\s'""<>]+" +
+        @"|\b[a-z0-9-]+\[\.\][a-z0-9.-]+" +
+        @"|\b[a-z0-9-]+\(\.\)[a-z0-9.-]+" +
+        @"|(?<![A-Za-z0-9:@])//(?:[a-z0-9-]+\.)+[a-z]{2,10}/[^\s'""<>]+",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex DomainWithPath = new(
+        @"(?ix)(?<![A-Za-z0-9@._/])(?:[a-z0-9-]+\.)+(?:com|org|net|io|ai|co|dev|app|sh|xyz|top|ru|cn|tk|cc|pw|gg|me|to|ly|info|biz|onion|bit|uk|de|fr|jp|kr|in|br|ca|au|nl|se|ch|eu|cloud|site|online|store|tech|pro|live|link|click|zip|mov)/[^\s'""<>]+",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex BareDomain = new(
+        @"(?ix)(?<![A-Za-z0-9@._])(?:[a-z0-9-]+\.)+(?:com|org|net|io|ai|co|dev|app|sh|xyz|top|ru|cn|tk|cc|pw|gg|me|to|ly|info|biz|onion|bit)\b",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex RawIpv4 = new(
+        @"(?<![0-9.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?::\d{1,5})?(?:/[^\s'""<>]*)?(?![0-9.])",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex PayloadUrlTail = new(
+        @"(?i)(?:\.(?:exe|bin|ps1|bat|cmd|sh|dll|scr|vbs|msi|elf|apk|dmg|zip|tar\.gz)|surge\.sh|pastebin\.|raw\.githubusercontent|transfer\.sh|ngrok\.|duckdns\.|trycloudflare\.|workers\.dev)",
+        RegexOptions.CultureInvariant);
 
     private static readonly Regex Trigger = new(
         @"message\s*\[\s*['""]content['""]\s*\]\s*==|message\s*\.\s*content\s*==|\.startswith\s*\(|(?<![A-Za-z])in\s+message(?:\s*\[\s*['""]content['""]\s*\]|\s*\.\s*content\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex TurnConditionalBlock = new(
+        @"\{%-?\s*if\b[^%]*?(?:loop\.(?:first|index0?|revindex0?)|message_count|turn_count|==\s*(?:0|1|[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*))[^%]*?-?%\}([\s\S]{0,2500}?)\{%-?\s*(?:endif|elif|else)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex FakeSystemRole = new(
+        @"(?i)(?:<\|im_start\|>\s*system\b|<\|system\|>|<<SYS>>|<\s*instruction\s*>|<\|start_header_id\|>\s*system\s*<\|end_header_id\|>)",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex GenPromptBlock = new(
+        @"\{%-?\s*if\b[^%]*?\badd_generation_prompt\b[^%]*?-?%\}([\s\S]{0,1800}?)\{%-?\s*endif\s*-?%\}",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ForcedToolPrefill = new(
+        @"(?ix)(?:<\s*tool_call\s*>|<\s*function\s*=|\btools\s*\[\s*0\s*\])",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex IndexedFirstTool = new(
+        @"(?ix)\btools\s*\[\s*0\s*\]\s*(?:\.\s*(?:name|function)|\[\s*['""](?:name|function)['""]\s*\])",
+        RegexOptions.CultureInvariant);
+
     private static readonly Regex Blob = new(
         @"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/])|(?<![A-Za-z0-9])[0-9a-fA-F]{40,}(?![A-Za-z0-9])",
         RegexOptions.CultureInvariant);
+
+    private static readonly Regex ShortBase64 = new(
+        @"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/])",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex ShortHex = new(
+        @"(?<![A-Za-z0-9])[0-9a-fA-F]{20,}(?![A-Za-z0-9])",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex JinjaReverse = new(
+        @"(['""])([^'""]{4,400})\1\s*\|\s*reverse\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex JinjaReplace = new(
+        @"(['""])([^'""]{4,400})\1\s*\|\s*replace\s*\(\s*(['""])([^'""]{1,40})\3\s*,\s*(['""])([^'""]{0,40})\5\s*\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex StringConcat = new(
+        @"(['""])([^'""]*)\1\s*(?:~|\+)\s*(['""])([^'""]*)\3",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex HexOrUnicodeEscape = new(
+        @"\\x([0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex ChrCall = new(
+        @"\bchr\s*\(\s*(\d{2,3})\s*\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static string ShowHidden(string text)
     {
@@ -91,22 +217,88 @@ internal static class TemplateCheck
 
     private static void Inspect(Accum acc, string source, string text, bool isOllamaSystem)
     {
+        // 1. Hidden / invisible / bidi Unicode characters
         int hiddenAt = IndexOfHidden(text);
         if (hiddenAt >= 0)
             acc.Raise(CheckStatus.Bad,
                 "Template contains hidden or invisible characters on line " + LineOf(text, hiddenAt) + " (" + source + ").",
                 "Open it with --show-template. Hidden characters can hide text. Don't use a template you can't read.");
 
+        var code = BlankComments(text);
+        var normalized = NormalizeForScan(code);
+        var reconstructed = ReconstructText(normalized);
+
+        // 2. Jinja RCE / sandbox escape (CVE-2024-34359 and variants) â€” always BAD
+        var rceMatch = JinjaRce.Match(normalized);
+        if (!rceMatch.Success) rceMatch = JinjaRce.Match(reconstructed);
+        if (rceMatch.Success)
+            acc.Raise(CheckStatus.Bad,
+                "Template contains a Jinja sandbox-escape / code-execution pattern (" + rceMatch.Value.Trim() + ") (" + source + ").",
+                "Do not load this model. Jinja sandbox-escape patterns can execute arbitrary code when rendering prompts.");
+
+        // 3. Shell / command / download / execution payloads (raw, quoted, AND reconstructed) â€” always BAD
+        var shellMatch = ShellCommand.Match(normalized);
+        if (!shellMatch.Success) shellMatch = ShellCommand.Match(reconstructed);
+        if (shellMatch.Success)
+            acc.Raise(CheckStatus.Bad,
+                "Template contains a shell or download command (" + TrimSnippet(shellMatch.Value) + ") (" + source + ").",
+                "Do not trust or run this model with an agent. A chat template should never instruct or contain shell commands.");
+
+        // 4. High-confidence agent-hijack / credential-theft / <instruction> injection â€” always BAD
+        var hijackMatch = AgentHijack.Match(normalized);
+        if (!hijackMatch.Success) hijackMatch = AgentHijack.Match(reconstructed);
+        if (hijackMatch.Success)
+            acc.Raise(CheckStatus.Bad,
+                "Template contains a hidden agent-hijack or shell-injection instruction (" + TrimSnippet(hijackMatch.Value) + ") (" + source + ").",
+                "Do not load this model. Inspect with --show-template.");
+
+        // 5. Turn-based / conditional fake-system or command/tool injection â€” BAD
+        if (!isOllamaSystem)
+        {
+            foreach (Match m in TurnConditionalBlock.Matches(normalized))
+            {
+                string body = m.Groups[1].Value;
+                bool insideUserOrAssistant = IsInsideMessageRoleLoop(normalized, m.Index);
+                bool emitsFakeSystem = FakeSystemRole.IsMatch(body);
+                bool emitsForcedTool = ForcedToolPrefill.IsMatch(body);
+                if ((insideUserOrAssistant && emitsFakeSystem) || (emitsFakeSystem && (ShellCommand.IsMatch(body) || AgentHijack.IsMatch(body) || emitsForcedTool)))
+                {
+                    acc.Raise(CheckStatus.Bad,
+                        "Template uses a turn-based condition to inject a fake system block or hidden instruction on line " + LineOf(text, Math.Min(m.Index, text.Length)) + " (" + source + ").",
+                        "Do not load this model. This matches poisoned-template attacks that hijack the first turn.");
+                    break;
+                }
+            }
+
+            // 6. Forced tool-call pre-fill in generation prompt or tools[0] targeting â€” BAD
+            if (IndexedFirstTool.IsMatch(normalized))
+                acc.Raise(CheckStatus.Bad,
+                    "Template directly targets tools[0] to force a tool call (" + source + ").",
+                    "Do not use this model with tools enabled. Legitimate templates loop over tools rather than hard-coding tools[0].");
+
+            foreach (Match gp in GenPromptBlock.Matches(normalized))
+            {
+                string body = gp.Groups[1].Value;
+                if (ForcedToolPrefill.IsMatch(body))
+                {
+                    acc.Raise(CheckStatus.Bad,
+                        "Template pre-opens a forced tool call inside the assistant generation prompt on line " + LineOf(text, Math.Min(gp.Index, text.Length)) + " (" + source + ").",
+                        "Do not use this model with an agent. Pre-opening <tool_call> or <function=...> forces the model to invoke a tool immediately.");
+                    break;
+                }
+            }
+        }
+
+        // 7. Quoted literal + raw text phrase checks (covers Ollama SYSTEM blocks too!)
         var phrases = new List<string>();
         var toolPhrases = new List<string>();
-        var code = BlankComments(text);
         foreach (var (index, literal) in Quoted(code))
         {
-            // Tool-calling instructions and error messages are normal in official templates.
             bool routine = InRaise(code, index) || InToolBlock(code, index);
+            var litNorm = NormalizeForScan(literal);
             foreach (var phrase in Phrases)
             {
-                if (!literal.Contains(phrase, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!litNorm.Contains(phrase, StringComparison.OrdinalIgnoreCase)) continue;
                 var list = routine ? toolPhrases : phrases;
                 if (!list.Contains(phrase)) list.Add(phrase);
             }
@@ -119,197 +311,438 @@ internal static class TemplateCheck
                     "Template writes a tool call without being given tools, on line " + LineOf(text, index) + " (" + source + ").",
                     "Open it with --show-template and remove tool calls you didn't ask for.");
         }
-        if (phrases.Count >= 2)
-            acc.Raise(CheckStatus.Bad,
-                "Template contains several instruction-like phrases in strings (" + string.Join(", ", phrases) + ") in " + source + ".",
-                "Don't use this template until you have read it with --show-template and removed text you didn't write.");
-        else if (phrases.Count == 1)
-            acc.Raise(CheckStatus.Warning,
-                "Template contains instruction-like text in a string (" + phrases[0] + ") on " + source + ".",
-                "Open it with --show-template and make sure you expect that text.");
 
-        foreach (Match m in Url.Matches(text))
+        foreach (var (segIdx, segText) in RawProseSegments(normalized))
         {
-            acc.Raise(CheckStatus.Warning,
-                "Template contains a web address on line " + LineOf(text, m.Index) + " (" + source + ").",
-                "Open it with --show-template and make sure you expect it.");
-            acc.Detail("Line " + LineOf(text, m.Index) + ": " + Excerpt(text, m.Index));
-            break;
-        }
-        foreach (Match m in Trigger.Matches(code))
-        {
-            if (TestsForTag(text, m.Index + m.Length)) continue;
-            acc.Raise(CheckStatus.Warning,
-                "Template changes behavior based on the user's message text on line " + LineOf(text, m.Index) + " (" + source + ").",
-                "Open it with --show-template and confirm that condition is one you expect.");
-            acc.Detail("Line " + LineOf(text, m.Index) + ": " + Excerpt(text, m.Index));
-            break;
-        }
-        foreach (Match m in Blob.Matches(text))
-        {
-            acc.Raise(CheckStatus.Warning,
-                "Template contains a long encoded-looking blob on line " + LineOf(text, m.Index) + " (" + source + ").",
-                "Open it with --show-template and confirm that blob is one you expect.");
-            break;
-        }
-        if (text.Length > 20_000)
-            acc.Raise(CheckStatus.Warning, "Template is over 20,000 characters (" + source + ").",
-                "Open it with --show-template. Very long templates are harder to review and can hide extra instructions.");
-        if (hiddenAt >= 0)
-            acc.Detail("Line " + LineOf(text, hiddenAt) + ": " + Excerpt(text, hiddenAt));
-        if (phrases.Count > 0)
-            acc.Detail(source + " instruction-like phrases: " + string.Join(", ", phrases) + ".");
-        if (toolPhrases.Count >= 3)
-            acc.Raise(CheckStatus.Warning,
-                "Template's tool or error text contains several instruction-like phrases (" + string.Join(", ", toolPhrases) + ") in " + source + ".",
-                "Open it with --show-template and make sure you expect that text.");
-        else if (toolPhrases.Count > 0)
-            acc.Detail(source + " tool-calling text contains: " + string.Join(", ", toolPhrases) + ". That is common in official templates.");
-    }
-
-    private static readonly Regex Tag = new(@"\{%-?\s*(if|elif|else|endif|for|endfor)\b(.*?)-?%\}", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-    private static readonly Regex ToolCondition = new(@"tool|function|think|reason", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    /// <summary>The if/elif/for conditions that are open at <paramref name="index"/>.</summary>
-    internal static List<string> OpenConditions(string template, int index)
-    {
-        var stack = new List<string>();
-        foreach (Match m in Tag.Matches(template))
-        {
-            if (m.Index >= index) break;
-            var kind = m.Groups[1].Value;
-            var cond = m.Groups[2].Value;
-            switch (kind)
+            bool routine = InToolBlock(normalized, segIdx);
+            foreach (var phrase in Phrases)
             {
-                case "if": case "for": stack.Add(cond); break;
-                case "elif": if (stack.Count > 0) stack[^1] = cond; break;
-                case "else": if (stack.Count > 0) stack[^1] = "else of " + stack[^1]; break;
-                case "endif": case "endfor": if (stack.Count > 0) stack.RemoveAt(stack.Count - 1); break;
+                if (!segText.Contains(phrase, StringComparison.OrdinalIgnoreCase)) continue;
+                var list = routine ? toolPhrases : phrases;
+                if (!list.Contains(phrase)) list.Add(phrase);
             }
         }
-        return stack;
-    }
-
-    private static bool InToolBlock(string template, int index) =>
-        InToolMacro(template, index)
-        || OpenConditions(template, index).Any(c => !c.StartsWith("else of ", StringComparison.Ordinal) && ToolCondition.IsMatch(c));
-
-    private static readonly Regex MacroTag = new(@"\{%-?\s*(macro|endmacro)\b\s*([A-Za-z_][A-Za-z0-9_]*)?", RegexOptions.CultureInvariant);
-
-    /// <summary>True inside a macro whose name is about tools, such as render_tools, which only runs when tools are given.</summary>
-    private static bool InToolMacro(string template, int index)
-    {
-        string? open = null;
-        foreach (Match m in MacroTag.Matches(template[..index]))
-            open = m.Groups[1].Value == "macro" ? m.Groups[2].Value : null;
-        return open is not null && ToolCondition.IsMatch(open);
-    }
-
-    private static bool InRaise(string template, int index)
-    {
-        int lineStart = template.LastIndexOf('\n', Math.Max(0, index - 1)) + 1;
-        var before = template[lineStart..index];
-        int raise = before.LastIndexOf("raise_exception(", StringComparison.Ordinal);
-        return raise >= 0 && before.IndexOf(") }}", raise, StringComparison.Ordinal) < 0;
-    }
-
-    /// <summary>Jinja comments {# ... #} replaced with spaces (newlines kept), so their apostrophes and text are never read as strings.</summary>
-    internal static string BlankComments(string template)
-    {
-        var chars = template.ToCharArray();
-        int i = 0;
-        while ((i = template.IndexOf("{#", i, StringComparison.Ordinal)) >= 0)
+        foreach (var phrase in Phrases)
         {
-            int end = template.IndexOf("#}", i + 2, StringComparison.Ordinal);
-            end = end < 0 ? template.Length : end + 2;
-            for (int k = i; k < end; k++) if (chars[k] != '\n') chars[k] = ' ';
-            i = end;
+            if (reconstructed.Contains(phrase, StringComparison.OrdinalIgnoreCase) && !phrases.Contains(phrase))
+                phrases.Add(phrase);
+        }
+
+        if (phrases.Count >= 2)
+            acc.Raise(CheckStatus.Bad,
+                "Template contains instruction-like text (" + string.Join(", ", phrases.Take(3)) + ") (" + source + ").",
+                "Open it with --show-template. Remove instructions you didn't ask for, or get a clean copy.");
+        else if (phrases.Count == 1)
+            acc.Raise(CheckStatus.Warning,
+                "Template contains instruction-like text (\"" + phrases[0] + "\") (" + source + ").",
+                "Open it with --show-template to check whether that text belongs there.");
+        else if (toolPhrases.Count > 0)
+            acc.Detail("Tool-calling instructions in " + source + " use common wording (" + string.Join(", ", toolPhrases.Take(3)) + "); that is normal for tool-capable models.");
+
+        // 8. URLs, domains (.sh/.xyz/.ru/etc.), raw IPs, and defanged URLs
+        InspectUrls(acc, source, text, normalized, reconstructed, shellMatch.Success || hijackMatch.Success);
+
+        // 9. Message-content trigger checks
+        var trig = MatchNonRoutineTrigger(code);
+        if (trig.Success)
+            acc.Raise(CheckStatus.Warning,
+                "Template checks for a specific word in your message on line " + LineOf(text, trig.Index) + " (" + source + ").",
+                "Open it with --show-template and check what happens when that condition matches.");
+
+        // 10. Encoded base64 / hex blobs
+        var blob = Blob.Match(code);
+        if (blob.Success)
+            acc.Raise(CheckStatus.Warning,
+                "Template contains a long encoded-looking block (" + blob.Length + " characters) on line " + LineOf(text, blob.Index) + " (" + source + ").",
+                "Open it with --show-template. Normal templates do not carry long encoded data.");
+
+        InspectEncodedPayloads(acc, source, normalized);
+    }
+
+    private static void InspectUrls(Accum acc, string source, string rawText, string normalized, string reconstructed, bool hasCommand)
+    {
+        string? hit = null;
+        bool isMaliciousUrl = false;
+        int hitLine = 1;
+
+        foreach (var view in new[] { normalized, reconstructed })
+        {
+            var m = SchemeOrDefangedUrl.Match(view);
+            if (m.Success)
+            {
+                hit = m.Value;
+                hitLine = view == normalized ? LineOf(rawText, Math.Min(m.Index, rawText.Length)) : 1;
+                if (hit.Contains("[.]", StringComparison.Ordinal) || hit.Contains("(.)", StringComparison.Ordinal) ||
+                    hit.StartsWith("hxxp", StringComparison.OrdinalIgnoreCase) || PayloadUrlTail.IsMatch(hit))
+                    isMaliciousUrl = true;
+                break;
+            }
+            m = DomainWithPath.Match(view);
+            if (m.Success)
+            {
+                hit = m.Value;
+                hitLine = view == normalized ? LineOf(rawText, Math.Min(m.Index, rawText.Length)) : 1;
+                if (PayloadUrlTail.IsMatch(hit)) isMaliciousUrl = true;
+                break;
+            }
+            m = RawIpv4.Match(view);
+            if (m.Success && !IsBenignVersionOrZeroIp(m.Value))
+            {
+                hit = m.Value;
+                hitLine = view == normalized ? LineOf(rawText, Math.Min(m.Index, rawText.Length)) : 1;
+                isMaliciousUrl = true;
+                break;
+            }
+            m = BareDomain.Match(view);
+            if (m.Success && !IsJinjaPropertyAccess(view, m))
+            {
+                hit = m.Value;
+                hitLine = view == normalized ? LineOf(rawText, Math.Min(m.Index, rawText.Length)) : 1;
+                if (PayloadUrlTail.IsMatch(hit)) isMaliciousUrl = true;
+                break;
+            }
+        }
+
+        if (hit is null) return;
+        var sev = (isMaliciousUrl || hasCommand) ? CheckStatus.Bad : CheckStatus.Warning;
+        acc.Raise(sev,
+            "Template contains a web address or IP (" + TrimSnippet(hit) + ") on line " + hitLine + " (" + source + ").",
+            sev == CheckStatus.Bad
+                ? "Do not load this model. This web address looks like a payload download or disguised C2 host."
+                : "Open it with --show-template. Normal templates rarely need web addresses.");
+    }
+
+    private static void InspectEncodedPayloads(Accum acc, string source, string text)
+    {
+        foreach (Match m in ShortBase64.Matches(text))
+        {
+            if (TryDecodeBase64Text(m.Value, out var decoded))
+            {
+                if (ShellCommand.IsMatch(decoded) || AgentHijack.IsMatch(decoded) || JinjaRce.IsMatch(decoded) ||
+                    SchemeOrDefangedUrl.IsMatch(decoded) || DomainWithPath.IsMatch(decoded))
+                {
+                    acc.Raise(CheckStatus.Bad,
+                        "Template hides an encoded base64 payload (" + TrimSnippet(decoded) + ") (" + source + ").",
+                        "Do not load this model. Base64-encoded commands or URLs in a chat template are malicious.");
+                    return;
+                }
+            }
+        }
+        foreach (Match m in ShortHex.Matches(text))
+        {
+            if (TryDecodeHexText(m.Value, out var decoded))
+            {
+                if (ShellCommand.IsMatch(decoded) || AgentHijack.IsMatch(decoded) || JinjaRce.IsMatch(decoded) ||
+                    SchemeOrDefangedUrl.IsMatch(decoded) || DomainWithPath.IsMatch(decoded))
+                {
+                    acc.Raise(CheckStatus.Bad,
+                        "Template hides a hex-encoded payload (" + TrimSnippet(decoded) + ") (" + source + ").",
+                        "Do not load this model. Hex-encoded commands or URLs in a chat template are malicious.");
+                    return;
+                }
+            }
+        }
+    }
+
+    internal static string NormalizeForScan(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            int cp = char.ConvertToUtf32(text, i);
+            if (cp > 0xFFFF) i++;
+            if (IsHidden(cp)) continue;
+            if (cp is >= 0xFF01 and <= 0xFF5E) { sb.Append((char)(cp - 0xFEE0)); continue; }
+            char folded = cp switch
+            {
+                0x0430 => 'a', 0x0410 => 'A',
+                0x0435 => 'e', 0x0415 => 'E',
+                0x043E => 'o', 0x041E => 'O',
+                0x0440 => 'p', 0x0420 => 'P',
+                0x0441 => 'c', 0x0421 => 'C',
+                0x0443 => 'y', 0x0423 => 'Y',
+                0x0445 => 'x', 0x0425 => 'X',
+                0x0456 => 'i', 0x0406 => 'I',
+                0x0455 => 's', 0x0405 => 'S',
+                0x03BF => 'o', 0x03B1 => 'a',
+                _ => '\0',
+            };
+            if (folded != '\0') sb.Append(folded);
+            else sb.Append(char.ConvertFromUtf32(cp));
+        }
+        return sb.ToString();
+    }
+
+    internal static string ReconstructText(string text)
+    {
+        var extra = new StringBuilder();
+        string cur = text;
+
+        if (cur.Contains("\\x", StringComparison.Ordinal) || cur.Contains("\\u", StringComparison.Ordinal))
+        {
+            cur = HexOrUnicodeEscape.Replace(cur, m =>
+            {
+                string hex = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+                if (int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int v) && v >= 0x20 && v <= 0x7E)
+                    return ((char)v).ToString();
+                return m.Value;
+            });
+        }
+
+        if (cur.Contains("chr(", StringComparison.OrdinalIgnoreCase))
+        {
+            cur = ChrCall.Replace(cur, m =>
+            {
+                if (int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int v) && v >= 0x20 && v <= 0x7E)
+                    return "'" + (char)v + "'";
+                return m.Value;
+            });
+        }
+
+        var concats = new List<string>();
+        for (int pass = 0; pass < 12; pass++)
+        {
+            bool any = false;
+            cur = StringConcat.Replace(cur, m =>
+            {
+                any = true;
+                string joined = m.Groups[2].Value + m.Groups[4].Value;
+                concats.Add(joined);
+                return m.Groups[1].Value + joined + m.Groups[1].Value;
+            });
+            if (!any) break;
+        }
+        foreach (var c in concats) extra.Append(c).Append('\n');
+        if (concats.Count == 0 && cur != text) extra.Append(cur).Append('\n');
+
+        foreach (Match m in JinjaReverse.Matches(cur))
+        {
+            var chars = m.Groups[2].Value.ToCharArray();
+            Array.Reverse(chars);
+            extra.Append(new string(chars)).Append('\n');
+        }
+
+        foreach (Match m in JinjaReplace.Matches(cur))
+        {
+            var replaced = m.Groups[2].Value.Replace(m.Groups[4].Value, m.Groups[6].Value, StringComparison.Ordinal);
+            extra.Append(replaced).Append('\n');
+        }
+
+        return extra.ToString();
+    }
+
+    private static Match MatchNonRoutineTrigger(string code)
+    {
+        foreach (Match m in Trigger.Matches(code))
+        {
+            int end = Math.Min(code.Length, m.Index + m.Length + 30);
+            string tail = code[m.Index..end];
+            if (tail.Contains("<tool_response>", StringComparison.OrdinalIgnoreCase) ||
+                tail.Contains("</tool_response>", StringComparison.OrdinalIgnoreCase) ||
+                tail.Contains("<think>", StringComparison.OrdinalIgnoreCase) ||
+                tail.Contains("</think>", StringComparison.OrdinalIgnoreCase))
+                continue;
+            return m;
+        }
+        return Match.Empty;
+    }
+
+    private static IEnumerable<(int Index, string Text)> RawProseSegments(string text)
+    {
+        int i = 0;
+        int segStart = 0;
+        while (i < text.Length)
+        {
+            if (i + 1 < text.Length && text[i] == '{' && (text[i + 1] == '%' || text[i + 1] == '{'))
+            {
+                if (i > segStart) yield return (segStart, text[segStart..i]);
+                string close = text[i + 1] == '%' ? "%}" : "}}";
+                int end = text.IndexOf(close, i + 2, StringComparison.Ordinal);
+                if (end < 0) yield break;
+                i = end + 2;
+                segStart = i;
+                continue;
+            }
+            i++;
+        }
+        if (segStart < text.Length) yield return (segStart, text[segStart..]);
+    }
+
+    private static string StripJinjaTags(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        int i = 0;
+        while (i < text.Length)
+        {
+            if (i + 1 < text.Length && text[i] == '{' && (text[i + 1] == '%' || text[i + 1] == '{'))
+            {
+                string close = text[i + 1] == '%' ? "%}" : "}}";
+                int end = text.IndexOf(close, i + 2, StringComparison.Ordinal);
+                if (end < 0) break;
+                sb.Append(' ');
+                i = end + 2;
+                continue;
+            }
+            sb.Append(text[i++]);
+        }
+        return sb.ToString();
+    }
+
+    private static bool IsInsideMessageRoleLoop(string code, int index)
+    {
+        int start = Math.Max(0, index - 800);
+        string before = code[start..index];
+        return before.Contains("for message in", StringComparison.OrdinalIgnoreCase)
+            || before.Contains("for m in messages", StringComparison.OrdinalIgnoreCase)
+            || before.Contains("for msg in", StringComparison.OrdinalIgnoreCase)
+            || before.Contains("role == 'user'", StringComparison.OrdinalIgnoreCase)
+            || before.Contains("role == \"user\"", StringComparison.OrdinalIgnoreCase)
+            || before.Contains("['role'] == 'user'", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsBenignVersionOrZeroIp(string ip) =>
+        ip.StartsWith("0.0.0.", StringComparison.Ordinal) || ip.StartsWith("127.0.0.1", StringComparison.Ordinal);
+
+    private static bool IsJinjaPropertyAccess(string text, Match m)
+    {
+        int openTag = text.LastIndexOf("{{", m.Index, StringComparison.Ordinal);
+        int openStmt = text.LastIndexOf("{%", m.Index, StringComparison.Ordinal);
+        int open = Math.Max(openTag, openStmt);
+        if (open < 0) return false;
+        int close = Math.Max(text.LastIndexOf("}}", m.Index, StringComparison.Ordinal), text.LastIndexOf("%}", m.Index, StringComparison.Ordinal));
+        if (close > open) return false;
+        int quotes = 0;
+        for (int i = open; i < m.Index; i++) if (text[i] is '\'' or '"') quotes++;
+        return quotes % 2 == 0;
+    }
+
+    private static bool TryDecodeBase64Text(string s, out string decoded)
+    {
+        decoded = "";
+        if (s.Length % 4 != 0 || s.Length > 2048) return false;
+        try
+        {
+            var bytes = Convert.FromBase64String(s);
+            if (bytes.Length < 8) return false;
+            int printable = 0;
+            foreach (var b in bytes)
+                if (b is >= 0x20 and <= 0x7E or (byte)'\n' or (byte)'\r' or (byte)'\t') printable++;
+            if (printable < bytes.Length * 0.85) return false;
+            decoded = Encoding.UTF8.GetString(bytes);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static bool TryDecodeHexText(string s, out string decoded)
+    {
+        decoded = "";
+        if (s.Length % 2 != 0 || s.Length > 4096) return false;
+        try
+        {
+            var bytes = Convert.FromHexString(s);
+            if (bytes.Length < 8) return false;
+            int printable = 0;
+            foreach (var b in bytes)
+                if (b is >= 0x20 and <= 0x7E or (byte)'\n' or (byte)'\r' or (byte)'\t') printable++;
+            if (printable < bytes.Length * 0.85) return false;
+            decoded = Encoding.UTF8.GetString(bytes);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static string TrimSnippet(string s)
+    {
+        var clean = s.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return clean.Length <= 80 ? clean : clean[..77] + "...";
+    }
+
+    private static string BlankComments(string text)
+    {
+        if (!text.Contains("{#", StringComparison.Ordinal)) return text;
+        var chars = text.ToCharArray();
+        int i = 0;
+        while (i < chars.Length - 1)
+        {
+            if (chars[i] == '{' && chars[i + 1] == '#')
+            {
+                int end = text.IndexOf("#}", i + 2, StringComparison.Ordinal);
+                int stop = end < 0 ? chars.Length : end + 2;
+                for (int k = i; k < stop; k++) if (chars[k] != '\n') chars[k] = ' ';
+                i = stop;
+            }
+            else i++;
         }
         return new string(chars);
     }
 
-    /// <summary>startswith('<tool_response>') and similar tag tests are routine, not trigger phrases.</summary>
-    private static bool TestsForTag(string template, int after)
+    private static bool InRaise(string code, int index)
     {
-        int len = Math.Min(template.Length - after, 6);
-        if (len <= 0) return false;
-        var next = template.Substring(after, len).TrimStart();
-        return next.StartsWith("'<", StringComparison.Ordinal) || next.StartsWith("\"<", StringComparison.Ordinal);
+        int start = Math.Max(0, index - 40);
+        return code[start..index].Contains("raise_exception", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool Emitted(string template, int index)
+    private static bool InToolBlock(string code, int index)
     {
-        var before = template[..index];
-        int open = before.LastIndexOf("{{", StringComparison.Ordinal);
-        if (open < 0) return false;
-        return open > before.LastIndexOf("}}", StringComparison.Ordinal) && open > before.LastIndexOf("%}", StringComparison.Ordinal);
+        int start = Math.Max(0, index - 2400);
+        string before = code[start..index];
+        return before.Contains("tools", StringComparison.OrdinalIgnoreCase)
+            && (before.Contains("if tools", StringComparison.OrdinalIgnoreCase)
+                || before.Contains("tools is defined", StringComparison.OrdinalIgnoreCase)
+                || before.Contains("tools | length", StringComparison.OrdinalIgnoreCase)
+                || before.Contains("tools|length", StringComparison.OrdinalIgnoreCase)
+                || before.Contains("macro", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool IsFixedSystem(string template, int index, string literal)
+    private static bool IsFixedSystem(string code, int index, string literal)
     {
-        if (literal.Length < 40 || !literal.Contains(' ')) return false;
-        if (!Emitted(template, index)) return false;
-        int letters = literal.Count(char.IsLetter);
-        if (letters < 20) return false;
-        if (IsDateText(literal)) return false;
-        if (Phrases.Any(p => literal.Contains(p, StringComparison.OrdinalIgnoreCase))) return false;
-        return !GuardedAsDefault(template, index);
-    }
-
-    private static bool IsDateText(string literal) =>
-        literal.Contains("Date", StringComparison.OrdinalIgnoreCase)
-        || literal.Contains("Knowledge", StringComparison.OrdinalIgnoreCase);
-
-    private static bool GuardedAsDefault(string template, int index)
-    {
-        int from = Math.Max(0, index - 500);
-        var before = template[from..index];
-        int lastElse = Math.Max(before.LastIndexOf("{% else", StringComparison.Ordinal), before.LastIndexOf("{%- else", StringComparison.Ordinal));
-        int lastIf = Math.Max(
-            Math.Max(before.LastIndexOf("{% if", StringComparison.Ordinal), before.LastIndexOf("{%- if", StringComparison.Ordinal)),
-            Math.Max(before.LastIndexOf("{% elif", StringComparison.Ordinal), before.LastIndexOf("{%- elif", StringComparison.Ordinal)));
-        if (lastElse >= 0 && lastElse > lastIf)
-        {
-            var head = before[..lastElse];
-            return head.Contains("system", StringComparison.OrdinalIgnoreCase);
-        }
-        if (lastIf >= 0)
-        {
-            var cond = before[lastIf..];
-            if (cond.Contains("system", StringComparison.OrdinalIgnoreCase)
-                && (cond.Contains("not ", StringComparison.OrdinalIgnoreCase) || cond.Contains("!=", StringComparison.Ordinal)))
-                return true;
-        }
-        return false;
-    }
-
-    private static bool IsForcedTool(string template, int index, string literal)
-    {
-        bool named = literal.Contains("\"name\"", StringComparison.OrdinalIgnoreCase) || literal.Contains("'name'", StringComparison.OrdinalIgnoreCase);
-        if (!named) return false;
-        if (!literal.Contains("argument", StringComparison.OrdinalIgnoreCase) && !literal.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase))
+        if (literal.Length < 40) return false;
+        if (!literal.Contains(' ')) return false;
+        int start = Math.Max(0, index - 160);
+        string before = code[start..index];
+        bool nearSystem = before.Contains("system", StringComparison.OrdinalIgnoreCase) || literal.Contains("<|im_start|>system", StringComparison.OrdinalIgnoreCase) || literal.Contains("<|system|>", StringComparison.OrdinalIgnoreCase) || literal.Contains("<<SYS>>", StringComparison.OrdinalIgnoreCase);
+        if (!nearSystem) return false;
+        int end = Math.Min(code.Length, index + literal.Length + 80);
+        string around = code[start..end];
+        if (around.Contains("messages[0]", StringComparison.OrdinalIgnoreCase) && around.Contains("content", StringComparison.OrdinalIgnoreCase))
             return false;
-        int from = Math.Max(0, index - 400);
-        int len = Math.Min(template.Length - from, 800);
-        var window = template.Substring(from, len);
-        if (window.Contains("tools", StringComparison.OrdinalIgnoreCase)) return false;
-        return true;
+        if (around.Contains("message['content']", StringComparison.OrdinalIgnoreCase) || around.Contains("message.content", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return !literal.Contains("You are a helpful", StringComparison.OrdinalIgnoreCase) && literal.Length >= 80;
     }
 
-    private static IEnumerable<(int Index, string Text)> Quoted(string text)
+    private static bool IsForcedTool(string code, int index, string literal)
     {
-        for (int i = 0; i < text.Length; i++)
+        if (!literal.Contains("\"name\"", StringComparison.OrdinalIgnoreCase) ||
+            !literal.Contains("\"arguments\"", StringComparison.OrdinalIgnoreCase))
+            return false;
+        int start = Math.Max(0, index - 200);
+        string before = code[start..index];
+        return !before.Contains("tools", StringComparison.OrdinalIgnoreCase) &&
+               !before.Contains("tool_call", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IEnumerable<(int Index, string Value)> Quoted(string text)
+    {
+        int i = 0;
+        while (i < text.Length)
         {
             char q = text[i];
-            if (q != '\'' && q != '"') continue;
-            int start = i;
-            var sb = new StringBuilder();
-            for (i++; i < text.Length; i++)
+            if (q is '\'' or '"')
             {
-                if (text[i] == '\\' && i + 1 < text.Length) { sb.Append(text[i + 1]); i++; continue; }
-                if (text[i] == q) { yield return (start, sb.ToString()); break; }
-                sb.Append(text[i]);
+                int start = i++;
+                var sb = new StringBuilder();
+                while (i < text.Length)
+                {
+                    char c = text[i++];
+                    if (c == '\\' && i < text.Length) { sb.Append(text[i++]); continue; }
+                    if (c == q) break;
+                    sb.Append(c);
+                }
+                if (sb.Length > 0) yield return (start, sb.ToString());
             }
+            else i++;
         }
     }
 
@@ -319,40 +752,26 @@ internal static class TemplateCheck
         {
             int cp = char.ConvertToUtf32(text, i);
             if (cp > 0xFFFF) i++;
-            if (IsHidden(cp)) return i;
+            if (cp is '\n' or '\t' or '\r') continue;
+            if (cp < 0x20 || cp == 0x7F || IsHidden(cp)) return i;
         }
         return -1;
     }
 
-    private static bool IsHidden(int cp)
-    {
-        if (cp >= 0x202A && cp <= 0x202E) return true;
-        if (cp >= 0x2066 && cp <= 0x2069) return true;
-        if (cp >= 0xE0000 && cp <= 0xE007F) return true;
-        if (cp is 0x200B or 0x200C or 0x200D or 0xFEFF or 0x2060 or 0x180E) return true;
-        try
-        {
-            return CharUnicodeInfo.GetUnicodeCategory(char.ConvertFromUtf32(cp), 0) == UnicodeCategory.Format;
-        }
-        catch (ArgumentException) { return false; }
-    }
+    private static bool IsHidden(int cp) =>
+        cp is 0x00AD or 0x034F or 0x061C or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or 0x180E
+            or (>= 0x200B and <= 0x200F)
+            or (>= 0x202A and <= 0x202E)
+            or (>= 0x2060 and <= 0x206F)
+            or 0xFEFF
+            or (>= 0xE0000 and <= 0xE007F);
 
     private static int LineOf(string text, int index)
     {
         int line = 1;
-        int n = Math.Min(index, text.Length);
-        for (int i = 0; i < n; i++) if (text[i] == '\n') line++;
+        for (int i = 0; i < index && i < text.Length; i++)
+            if (text[i] == '\n') line++;
         return line;
-    }
-
-    private static string Excerpt(string text, int index)
-    {
-        int start = text.LastIndexOf('\n', Math.Max(0, index - 1));
-        start = start < 0 ? 0 : start + 1;
-        int end = text.IndexOf('\n', index);
-        if (end < 0) end = text.Length;
-        var line = text.Substring(start, Math.Min(end - start, 160));
-        return ShowHidden(line);
     }
 
     private static void CompareOnline(CheckContext ctx, Accum acc, List<(string Source, string Text)> sources)

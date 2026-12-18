@@ -137,7 +137,18 @@ internal static class SettingsCheck
 
         foreach (var t in model.Health.Tensors)
         {
-            if (!t.Name.Contains("rope_freqs.weight", StringComparison.Ordinal)) continue;
+            bool isRopeFreqs = t.Name.Contains("rope_freqs.weight", StringComparison.Ordinal);
+            bool isRopeFactors = t.Name.Contains("rope_factors", StringComparison.OrdinalIgnoreCase);
+            if (!isRopeFreqs && !isRopeFactors) continue;
+            string? tensorPath = model.Health.Files.FirstOrDefault(f => string.Equals(Path.GetFileName(f.Path), t.File, StringComparison.OrdinalIgnoreCase))?.Path ?? model.Health.Files.FirstOrDefault()?.Path;
+            if (!string.IsNullOrEmpty(tensorPath) && File.Exists(tensorPath))
+            {
+                var defect = BinarySafety.InspectLookupTable(tensorPath, t);
+                if (defect is not null)
+                    acc.Raise(CheckStatus.Bad, defect,
+                        "This lookup table has an export defect (such as rounded or collapsed values). Re-export or get a clean copy.");
+            }
+            if (!isRopeFreqs) continue;
             long? count = MetaNumbers.Elements(t.Dims);
             long ropeLen = ropeDims is long rd2 && rd2 > 0 ? rd2 : headDim;
             if (count is null || ropeLen <= 0) continue;
@@ -147,6 +158,17 @@ internal static class SettingsCheck
                     "rope_freqs.weight has length " + count.Value + " but the head size says it should be " + expect + ".",
                     "This lookup table does not match the model. A loader may crash or garble long answers. Get another copy.");
         }
+
+        var embT = model.Health.Tensors.FirstOrDefault(t => t.Name == "token_embd.weight");
+        var outT = model.Health.Tensors.FirstOrDefault(t => t.Name == "output.weight");
+        if (embT is not null && embT.Dims.Length >= 2 && emb is long embLen && embLen > 0 && (long)embT.Dims[0] != embLen)
+            acc.Raise(CheckStatus.Bad,
+                "token_embd.weight embedding dimension (" + embT.Dims[0] + ") does not match embedding_length (" + embLen + ").",
+                "The weights and settings do not match. A loader will reject or crash on this file.");
+        if (embT is not null && outT is not null && embT.Dims.Length >= 2 && outT.Dims.Length >= 2 && embT.Dims[0] != outT.Dims[0])
+            acc.Raise(CheckStatus.Bad,
+                "output.weight embedding dimension (" + outT.Dims[0] + ") does not match token_embd.weight (" + embT.Dims[0] + ").",
+                "The output head and embedding dimensions disagree. Get a clean copy.");
 
         CompareReference(ctx, acc, arch, context, rope, emb, blocks, heads, headsKv, ff, keyLen, experts, expertsUsed, scaleFactor, scaleOrig, scaleType, rms);
 

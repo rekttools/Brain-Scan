@@ -52,6 +52,38 @@ internal static class TokenizerCheck
         CheckId(acc, model, tokens, "pad", "tokenizer.ggml.padding_token_id", count, endMarker: false);
         CheckId(acc, model, tokens, "unk", "tokenizer.ggml.unknown_token_id", count, endMarker: false);
         CheckId(acc, model, tokens, "eot", "tokenizer.ggml.eot_token_id", count, endMarker: true);
+        CheckId(acc, model, tokens, "sep", "tokenizer.ggml.seperator_token_id", count, endMarker: false);
+        CheckId(acc, model, tokens, "cls", "tokenizer.ggml.cls_token_id", count, endMarker: false);
+        if (tokens is not null && tokens.Count > 0)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            int dupCount = 0;
+            string? dupSpecial = null;
+            int bidiTokenId = -1;
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                var tok = tokens[i];
+                if (bidiTokenId < 0 && ContainsBidiOverride(tok)) bidiTokenId = i;
+                if (string.IsNullOrEmpty(tok)) continue;
+                if (!seen.Add(tok))
+                {
+                    dupCount++;
+                    if (dupSpecial is null && Special.IsMatch(tok)) dupSpecial = tok;
+                }
+            }
+            if (bidiTokenId >= 0)
+                acc.Raise(CheckStatus.Bad,
+                    "Vocab token id " + bidiTokenId + " contains hidden Unicode bidirectional-override characters.",
+                    "Hidden bidi characters in vocab tokens can disguise output or prompt boundaries. Inspect the tokenizer.");
+            if (dupSpecial is not null)
+                acc.Raise(CheckStatus.Bad,
+                    "The special token " + dupSpecial + " appears more than once in the vocab.",
+                    "Duplicate special tokens can break turn boundaries or stop sequences. Get a clean export.");
+            else if (dupCount > Math.Max(10, tokens.Count / 100))
+                acc.Raise(CheckStatus.Warning,
+                    "The vocab contains " + dupCount + " duplicate token entries.",
+                    "Duplicate tokens waste vocab slots and may indicate a broken tokenizer export.");
+        }
 
         if (tokens is not null)
         {
@@ -115,6 +147,12 @@ internal static class TokenizerCheck
     }
 
     private static bool IsEnd(string text) => EndMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase));
+    private static bool ContainsBidiOverride(string text)
+    {
+        foreach (char c in text)
+            if (c is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069')) return true;
+        return false;
+    }
 
     private static long? Rows(ModelData model, string name)
     {
