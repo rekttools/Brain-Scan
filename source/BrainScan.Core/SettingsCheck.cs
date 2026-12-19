@@ -193,6 +193,8 @@ internal static class SettingsCheck
             return "Settings match the reference and look self-consistent.";
         if (ctx.Options.Online && !string.IsNullOrWhiteSpace(ctx.BaseRepo) && ctx.ConfigDoc is not null)
             return "Settings match " + ctx.BaseRepo + " and look self-consistent.";
+        if (ctx.Options.Online)
+            return "Self-consistent. No matching Hugging Face base repo found for online comparison.";
         return "Self-consistent. Not compared with the original (run with --online).";
     }
 
@@ -223,7 +225,10 @@ internal static class SettingsCheck
         }
         else if (!any)
         {
-            acc.Detail("Compared with nothing; settings look self-consistent.");
+            if (ctx.Options.Online && string.IsNullOrWhiteSpace(ctx.BaseRepo))
+                acc.Detail("No matching Hugging Face base repo found for online comparison.");
+            else
+                acc.Detail("Compared with nothing; settings look self-consistent.");
             if (!string.IsNullOrWhiteSpace(ctx.BaseNote)) acc.Detail(ctx.BaseNote);
             else if (string.IsNullOrWhiteSpace(ctx.BaseRepo))
                 acc.Data("reference", "not-checked");

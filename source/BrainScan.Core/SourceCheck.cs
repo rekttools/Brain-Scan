@@ -42,6 +42,11 @@ internal static class SourceCheck
 
         if (ctx.Options.Online && !string.IsNullOrWhiteSpace(repo))
             Lookup(ctx, acc, repo);
+        else if (ctx.Options.Online)
+        {
+            acc.Raise(CheckStatus.NotChecked, "No source repo was found, so the original maker's files were not compared.");
+            acc.Data("uploader", "not-checked");
+        }
         else
         {
             acc.Raise(CheckStatus.NotChecked, "Couldn't check offline. Run again with --online to compare with the original maker's files.");

@@ -209,7 +209,10 @@ internal static class TokenizerCheck
         }
         else if (string.IsNullOrWhiteSpace(ctx.Options.ReferenceGgufPath))
         {
-            acc.Detail("Not compared with the original tokenizer. Run with --online or --reference-gguf.");
+            if (ctx.Options.Online && string.IsNullOrWhiteSpace(ctx.BaseRepo))
+                acc.Detail("Not compared with the original tokenizer (no matching Hugging Face base repo found).");
+            else
+                acc.Detail("Not compared with the original tokenizer. Run with --online or --reference-gguf.");
             acc.Data("reference", "not-checked");
         }
     }

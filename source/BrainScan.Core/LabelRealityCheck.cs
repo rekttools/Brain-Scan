@@ -90,24 +90,7 @@ internal static class LabelRealityCheck
             acc.Data("parameter_count", param.ToString(CultureInfo.InvariantCulture));
             acc.Detail("Parameter count is the total, including every expert.");
             var labelText = model.Str("general.size_label") ?? model.Str("general.name") ?? model.DisplayName;
-            if (TryBillions(labelText, out var billions))
-            {
-                double labeled = billions * 1_000_000_000d;
-                acc.Data("size_label", JsonPick.Num(billions) + "B");
-                if (labeled > 0 && param > 0)
-                {
-                    double ratio = Math.Max(param, labeled) / Math.Min(param, labeled);
-                    double rel = Math.Abs(param - labeled) / labeled;
-                    if (ratio > 2)
-                        acc.Raise(CheckStatus.Bad,
-                            "The name says about " + JsonPick.Num(billions) + "B parameters, but the tensors hold " + JsonPick.Num(param / 1_000_000_000d) + "B. That is more than twice as far off.",
-                            "The size in the name does not match the file. Check that you have the model you think you have.");
-                    else if (rel > 0.20)
-                        acc.Raise(CheckStatus.Warning,
-                            "The name says about " + JsonPick.Num(billions) + "B parameters, but the tensors hold " + JsonPick.Num(param / 1_000_000_000d) + "B. That is more than 20% off.",
-                            "The size in the name is off. Check general.size_label and the file name.");
-                }
-            }
+            CompareSizeLabel(model, acc, labelText, param);
         }
 
         var arch = model.Arch;
@@ -188,19 +171,89 @@ internal static class LabelRealityCheck
         return m.Success ? m.Groups[1].Value + m.Groups[2].Value : s;
     }
 
-    internal static bool TryBillions(string? text, out double billions)
+    private readonly record struct SizeLabel(double Billions, MoeSize? Moe);
+
+    private readonly record struct MoeSize(double Experts, double ActiveBillions, string Text);
+
+    private static void CompareSizeLabel(ModelData model, Accum acc, string? labelText, long param)
     {
-        billions = 0;
+        if (!TryReadSizeLabel(labelText, out var read)) return;
+        if (read.Moe is MoeSize moe && ExpertCountMatches(model, moe.Experts))
+        {
+            double sizeClass = MoeSizeClass(model, param, moe.Experts);
+            acc.Data("size_label", moe.Text);
+            acc.Data("size_class", JsonPick.Num(sizeClass / 1_000_000_000d) + "B");
+            CompareElements(acc, moe.ActiveBillions, sizeClass,
+                "The size label " + moe.Text + " means " + JsonPick.Num(moe.Experts) + " experts with about " + JsonPick.Num(moe.ActiveBillions) + "B shared-plus-one-expert parameters, but the tensors hold about " + JsonPick.Num(sizeClass / 1_000_000_000d) + "B that way.");
+            return;
+        }
+        acc.Data("size_label", JsonPick.Num(read.Billions) + "B");
+        CompareElements(acc, read.Billions, param,
+            "The name says about " + JsonPick.Num(read.Billions) + "B parameters, but the tensors hold " + JsonPick.Num(param / 1_000_000_000d) + "B.");
+    }
+
+    private static void CompareElements(Accum acc, double labeledBillions, double actualElements, string mismatch)
+    {
+        double labeled = labeledBillions * 1_000_000_000d;
+        if (labeled <= 0 || actualElements <= 0) return;
+        double ratio = Math.Max(actualElements, labeled) / Math.Min(actualElements, labeled);
+        double rel = Math.Abs(actualElements - labeled) / labeled;
+        if (ratio > 2)
+            acc.Raise(CheckStatus.Bad, mismatch + " That is more than twice as far off.",
+                "The size in the name does not match the file. Check that you have the model you think you have.");
+        else if (rel > 0.20)
+            acc.Raise(CheckStatus.Warning, mismatch + " That is more than 20% off.",
+                "The size in the name is off. Check general.size_label and the file name.");
+    }
+
+    /// <summary>
+    /// llama.cpp size_label "&lt;expertCount&gt;x&lt;size&gt;" is the active class (shared parameters plus one expert),
+    /// but only when the file's expert_count is that same expert count. Otherwise "NxMB" stays N times M.
+    /// </summary>
+    private static bool ExpertCountMatches(ModelData model, double labelExperts)
+    {
+        var arch = model.Arch;
+        if (string.IsNullOrWhiteSpace(arch) || labelExperts <= 0) return false;
+        if (model.Long(arch + ".expert_count") is not long n || n <= 0) return false;
+        return Math.Abs(n - labelExperts) < 1e-6;
+    }
+
+    private static double MoeSizeClass(ModelData model, long total, double expertCount)
+    {
+        double expertAll = 0;
+        foreach (var t in model.Health.Tensors)
+        {
+            if (!HealthScanner.IsMoeExpertTensor(t.Name, t.Dims)) continue;
+            var n = MetaNumbers.Elements(t.Dims);
+            if (n is null) return total;
+            expertAll += n.Value;
+        }
+        return (total - expertAll) + (expertAll / expertCount);
+    }
+
+    private static bool TryReadSizeLabel(string? text, out SizeLabel label)
+    {
+        label = default;
         if (string.IsNullOrWhiteSpace(text)) return false;
         var moe = Regex.Match(text, @"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)B\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (moe.Success)
         {
-            billions = double.Parse(moe.Groups[1].Value, CultureInfo.InvariantCulture) * double.Parse(moe.Groups[2].Value, CultureInfo.InvariantCulture);
+            double experts = double.Parse(moe.Groups[1].Value, CultureInfo.InvariantCulture);
+            double active = double.Parse(moe.Groups[2].Value, CultureInfo.InvariantCulture);
+            label = new SizeLabel(experts * active, new MoeSize(experts, active, moe.Value));
             return true;
         }
         var one = Regex.Match(text, @"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)B(?:-A\d+(?:\.\d+)?B)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (!one.Success) return false;
-        billions = double.Parse(one.Groups[1].Value, CultureInfo.InvariantCulture);
+        label = new SizeLabel(double.Parse(one.Groups[1].Value, CultureInfo.InvariantCulture), null);
+        return true;
+    }
+
+    internal static bool TryBillions(string? text, out double billions)
+    {
+        billions = 0;
+        if (!TryReadSizeLabel(text, out var label)) return false;
+        billions = label.Billions;
         return true;
     }
 }

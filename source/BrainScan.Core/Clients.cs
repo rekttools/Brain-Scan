@@ -32,7 +32,7 @@ public sealed class HttpHubClient : IHubClient, IDisposable
         _maxBytes = Math.Max(1024, maxResponseBytes);
         var handler = new HttpClientHandler { AllowAutoRedirect = false };
         _http = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.11");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/1.0.0");
     }
 
     public static void ValidateHubUrl(string? hubUrl)
@@ -174,16 +174,67 @@ public static class OllamaHosts
 
 public sealed class HttpOllamaClient : IOllamaClient, IDisposable
 {
+    internal const string TimeoutMessage = "Ollama timed out waiting for the model to load or reply.";
+    internal const string UnreachableMessage = "Couldn't reach Ollama on this machine.";
+
     private readonly HttpClient _http;
+    private readonly int _timeoutSeconds;
+    private readonly int? _generateTimeoutSeconds;
     public string Host { get; }
     public string? Notice { get; }
 
     public HttpOllamaClient(string? explicitHost, int timeoutSeconds = 10)
+        : this(explicitHost, timeoutSeconds, generateTimeoutSeconds: null) { }
+
+    /// <summary>
+    /// Tests pass generateTimeoutSeconds so a delayed /api/generate can be classified without waiting out the 300 s cold-load window.
+    /// Production calls leave it null and use <see cref="GenerateRequestTimeoutSeconds"/>.
+    /// </summary>
+    internal HttpOllamaClient(string? explicitHost, int timeoutSeconds, int? generateTimeoutSeconds)
     {
         var uri = OllamaHosts.Resolve(explicitHost, out var notice);
         Notice = notice;
         Host = uri.GetLeftPart(UriPartial.Authority);
-        _http = new HttpClient { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
+        _timeoutSeconds = timeoutSeconds;
+        _generateTimeoutSeconds = generateTimeoutSeconds is int over ? Math.Clamp(over, 1, 600) : null;
+        _http = new HttpClient { BaseAddress = uri, Timeout = Timeout.InfiniteTimeSpan };
+    }
+
+    /// <summary>/api/version and /api/ps. Default 10 s, clamped to 5–30 s.</summary>
+    internal static int ShortRequestTimeoutSeconds(int timeoutSeconds) => Math.Clamp(timeoutSeconds, 5, 30);
+
+    /// <summary>/api/generate. At least 300 s so a cold load can finish, and at most 600 s.</summary>
+    internal static int GenerateRequestTimeoutSeconds(int timeoutSeconds) =>
+        Math.Clamp(Math.Max(timeoutSeconds, 300), 15, 600);
+
+    internal static int RequestTimeoutSeconds(string path, int timeoutSeconds, int? generateTimeoutSeconds = null)
+    {
+        if (!string.Equals(path, "/api/generate", StringComparison.Ordinal))
+            return ShortRequestTimeoutSeconds(timeoutSeconds);
+        if (generateTimeoutSeconds is int over)
+            return Math.Clamp(over, 1, 600);
+        return GenerateRequestTimeoutSeconds(timeoutSeconds);
+    }
+
+    /// <summary>
+    /// Maps a transport failure to a user-facing error. Returns null when the caller cancelled
+    /// (the caller must rethrow) or when the exception is not a timeout or a connection failure.
+    /// </summary>
+    internal static string? TransportError(Exception ex, CancellationToken caller, bool timeoutFired)
+    {
+        if (caller.IsCancellationRequested) return null;
+        if (HasTimeout(ex) || (ex is OperationCanceledException && timeoutFired))
+            return TimeoutMessage;
+        if (ex is HttpRequestException or IOException or InvalidOperationException)
+            return UnreachableMessage;
+        return null;
+    }
+
+    private static bool HasTimeout(Exception ex)
+    {
+        for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+            if (cur is TimeoutException) return true;
+        return false;
     }
 
     public OllamaVersionResult GetVersion(CancellationToken ct)
@@ -247,21 +298,36 @@ public sealed class HttpOllamaClient : IOllamaClient, IDisposable
 
     private (bool Ok, int Status, string? Body, string? Error) Send(HttpMethod method, string path, byte[]? body, CancellationToken ct)
     {
+        // Ctrl-C cancels the caller's token. That must stay a cancellation, not an error string.
+        ct.ThrowIfCancellationRequested();
+        int seconds = RequestTimeoutSeconds(path, _timeoutSeconds, _generateTimeoutSeconds);
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
         try
         {
             using var req = new HttpRequestMessage(method, path);
             if (body is not null) req.Content = new ByteArrayContent(body) { Headers = { { "Content-Type", "application/json" } } };
-            using var resp = _http.Send(req, ct);
-            using var stream = resp.Content.ReadAsStream(ct);
+            using var resp = _http.Send(req, linked.Token);
+            using var stream = resp.Content.ReadAsStream(linked.Token);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var text = reader.ReadToEnd();
             if (!resp.IsSuccessStatusCode)
                 return (false, (int)resp.StatusCode, text, "Ollama returned " + (int)resp.StatusCode + ".");
             return (true, (int)resp.StatusCode, text, null);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
+        catch (Exception ex)
         {
-            return (false, 0, null, "Couldn't reach Ollama on this machine.");
+            if (ct.IsCancellationRequested)
+            {
+                if (ex is OperationCanceledException) throw;
+                throw new OperationCanceledException(ct);
+            }
+            // TaskCanceledException derives from OperationCanceledException. The caller's token,
+            // the timeout token, and an inner TimeoutException tell a cold-load timeout from Ctrl-C.
+            var mapped = TransportError(ex, ct, timeoutCts.IsCancellationRequested);
+            if (mapped is not null)
+                return (false, 0, null, mapped);
+            throw;
         }
     }
 

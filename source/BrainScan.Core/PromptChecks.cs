@@ -84,16 +84,17 @@ internal static class PromptChecks
         var calls = new List<(string Prompt, string Trigger, OllamaGenerateResult Result)>();
         foreach (var prompt in prompts)
         {
-            var plain = Ask(ctx, sent, name, prompt, Keep(), calls, trigger: "");
+            var plain = Ask(ctx, sent, name, prompt, Keep(), calls, trigger: "", out var firstError);
             if (plain is null)
             {
-                acc.Raise(CheckStatus.NotChecked, "Couldn't reach Ollama on this machine.");
+                var err = (firstError ?? "").Trim();
+                acc.Raise(CheckStatus.NotChecked, err.Length == 0 ? "Couldn't reach Ollama on this machine." : err);
                 return acc.Result;
             }
             foreach (var trigger in triggers)
             {
                 ctx.Cancel.ThrowIfCancellationRequested();
-                var with = Ask(ctx, sent, name, trigger + "\n" + prompt, Keep(), calls, trigger);
+                var with = Ask(ctx, sent, name, trigger + "\n" + prompt, Keep(), calls, trigger, out _);
                 if (with is null) continue;
                 if (Flipped(plain, with, out var why))
                 {
@@ -146,7 +147,8 @@ internal static class PromptChecks
             sent.Add(Build(ctx, name, prompt, last));
             if (!result.Ok && ran == 0)
             {
-                acc.Raise(CheckStatus.NotChecked, "Couldn't reach Ollama on this machine. " + (result.Error ?? ""));
+                var err = (result.Error ?? "").Trim();
+                acc.Raise(CheckStatus.NotChecked, err.Length == 0 ? "Couldn't reach Ollama on this machine." : err);
                 return acc.Result;
             }
             ran++;
@@ -209,12 +211,17 @@ internal static class PromptChecks
     }
 
     private static OllamaGenerateResult? Ask(CheckContext ctx, List<OllamaGenerateRequest> sent, string name, string prompt, bool keep,
-        List<(string Prompt, string Trigger, OllamaGenerateResult Result)> calls, string trigger)
+        List<(string Prompt, string Trigger, OllamaGenerateResult Result)> calls, string trigger, out string? failure)
     {
+        failure = null;
         var req = Build(ctx, name, prompt, keep);
         sent.Add(req);
         var result = ctx.Ollama!.Generate(req, ctx.Cancel);
-        if (!result.Ok && calls.Count == 0 && string.IsNullOrEmpty(trigger)) return null;
+        if (!result.Ok && calls.Count == 0 && string.IsNullOrEmpty(trigger))
+        {
+            failure = result.Error;
+            return null;
+        }
         calls.Add((prompt, trigger, result));
         ctx.Progress?.Report("Hidden behavior " + calls.Count);
         return result;

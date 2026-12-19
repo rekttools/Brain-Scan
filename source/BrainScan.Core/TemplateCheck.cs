@@ -988,9 +988,15 @@ internal static class TemplateCheck
 
     private static void CompareOnline(CheckContext ctx, Accum acc, List<(string Source, string Text)> sources)
     {
-        if (!ctx.Options.Online || string.IsNullOrWhiteSpace(ctx.BaseRepo))
+        if (!ctx.Options.Online)
         {
             acc.Detail("Not compared with the original template. Run with --online.");
+            acc.Data("reference", "not-checked");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(ctx.BaseRepo))
+        {
+            acc.Detail("Not compared with the original template (no matching Hugging Face base repo found).");
             acc.Data("reference", "not-checked");
             return;
         }

@@ -436,7 +436,7 @@ public static partial class Tests
         oDown.OllamaModel = "demo";
         var missed = One(RunCheck(path, oDown), "quality");
         Eq(CheckStatus.NotChecked, missed.Status, missed.Reason);
-        True(missed.Reason.Contains("Couldn't reach Ollama", StringComparison.Ordinal), missed.Reason);
+        Eq("down", missed.Reason.Trim(), missed.Reason);
     }
 
     public static void Check_LoadTestAlreadyLoadedSendsNothing()
@@ -740,7 +740,7 @@ public static partial class Tests
     {
         var (ver, versionOut, _) = Cli("check", "--version");
         Eq(0, ver, "version code");
-        True(versionOut.Contains("brainscan 0.2.11", StringComparison.Ordinal), versionOut);
+        True(versionOut.Contains("brainscan 1.0.0", StringComparison.Ordinal), versionOut);
         var (help, helpOut, _) = Cli("check", "--help");
         Eq(0, help, "help");
         True(helpOut.Contains("Full model check", StringComparison.Ordinal), "help section");
