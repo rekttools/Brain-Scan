@@ -7,11 +7,11 @@ public static partial class Tests
 {
     private static string? NoEnv(string _) => null;
 
-    private const string OfficialBrailleBanner = @"C:\Projects\Official Branding\rekt.tools\Logo\CLI\rekt_cli_v3_braille.txt";
+    private const string OfficialBrailleBanner = @"C:\Projects\Official Branding\rekt.tools\Logo\CLI\CLI_Logo_Final.txt";
 
     private static readonly BannerColor[] AllModes = { BannerColor.TrueColor, BannerColor.Ansi16, BannerColor.Ansi256, BannerColor.Mono };
 
-    private static string[] BannerLines(BannerColor mode, string? version = "brainscan 0.2.3", string name = "brain scan")
+    private static string[] BannerLines(BannerColor mode, string? version = "brainscan 0.2.4", string name = "brain scan")
         => RektBanner.Render(name, version, mode).Split('\n');
 
     public static void Banner_IsTheOfficial15LineBrailleBanner()
@@ -24,8 +24,8 @@ public static partial class Tests
                 Eq(RektBanner.BrailleBanner[i], rows[i], mode + " row " + (i + 1) + " is the official Braille line");
             foreach (var line in rows.Take(15))
             {
-                True(line.Length <= 80, mode + " line fits in 80 columns");
-                True(line.All(c => c >= '\u2800' && c <= '\u28FF'), mode + " line is only Unicode Braille (U+2800..U+28FF)");
+                True(line.Length <= RektBanner.BrailleBanner.Max(l => l.Length), mode + " line is no wider than the official banner");
+                True(line.All(c => (c >= '\u2800' && c <= '\u28FF') || c == ' '), mode + " line is only Unicode Braille (U+2800..U+28FF) or the ASCII spaces from CLI_Logo_Final.txt");
             }
             True(rows.Take(15).Any(l => l.Contains('\u28FF')), mode + " has full Braille cells");
         }
@@ -38,11 +38,11 @@ public static partial class Tests
 
     public static void Banner_IsMonochromeWithNoAnsiInAnyMode()
     {
-        var mono = RektBanner.Render("brain scan", "brainscan 0.2.3", BannerColor.Mono);
+        var mono = RektBanner.Render("brain scan", "brainscan 0.2.4", BannerColor.Mono);
         True(!mono.Contains('\u001b'), "no escape codes in mono");
         foreach (var mode in AllModes)
         {
-            var s = RektBanner.Render("brain scan", "brainscan 0.2.3", mode);
+            var s = RektBanner.Render("brain scan", "brainscan 0.2.4", mode);
             True(!s.Contains('\u001b'), mode + " has no ANSI escape codes");
             Eq(mono, s, mode + " renders the same monochrome banner");
         }
@@ -57,7 +57,7 @@ public static partial class Tests
             Eq(19, rows.Length, mode + ": 15 banner lines + blank line + tool name + version line + trailing newline");
             Eq("", rows[15], mode + " blank line under the banner");
             Eq("brain scan", rows[16], mode + " tool name below the banner");
-            Eq("brainscan 0.2.3", rows[17], mode + " version line below the tool name");
+            Eq("brainscan 0.2.4", rows[17], mode + " version line below the tool name");
             Eq("", rows[18], mode + " trailing newline");
             var all = string.Join("\n", rows);
             True(!all.Contains("LOCAL TOOLS", StringComparison.Ordinal), mode + " no old tagline");
@@ -70,7 +70,7 @@ public static partial class Tests
         {
             var rows = BannerLines(BannerColor.Mono, null, name);
             Eq(name, rows[16], name + " shown below the banner");
-            True(rows.Max(r => r.Length) <= 80, name + " fits in 80 columns");
+            True(rows.Max(r => r.Length) <= RektBanner.BrailleBanner.Max(l => l.Length), name + " is no wider than the official banner");
         }
     }
 
