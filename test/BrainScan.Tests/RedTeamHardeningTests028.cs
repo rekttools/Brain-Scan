@@ -35,10 +35,10 @@ public static partial class Tests
         var txt = ReportWriter.Text(new[] { report }, details: true);
         True(!txt.Contains('\u009b'), "C1 stripped from text report");
         True(txt.Contains("<U+009B>", StringComparison.Ordinal), "C1 visible in text report");
-        var mdReport = ReportWriter.Markdown(new[] { report }, "brainscan 0.2.9");
+        var mdReport = ReportWriter.Markdown(new[] { report }, "brainscan 0.2.10");
         True(!mdReport.Contains('\u009b'), "C1 stripped from Markdown report");
         // JSON remains valid
-        using var doc = JsonDocument.Parse(ReportWriter.Json(new[] { report }, "brainscan 0.2.9", includeTensors: true));
+        using var doc = JsonDocument.Parse(ReportWriter.Json(new[] { report }, "brainscan 0.2.10", includeTensors: true));
         Eq("WARNING", doc.RootElement.GetProperty("overall").GetString(), "JSON valid");
     }
 
@@ -242,7 +242,7 @@ public static partial class Tests
         var w = Tiny();
         SetTemplate(w, ChatMl + "```\n![evil](https://evil.test/x.png)\n```\n");
         var report = RunCheck(SaveTiny("rt11-fence", writer: w), Opt());
-        var md = CheckReportWriter.Markdown(report, "brainscan 0.2.9");
+        var md = CheckReportWriter.Markdown(report, "brainscan 0.2.10");
         True(md.Contains("````text", StringComparison.Ordinal), "uses 4-backtick fence when template contains 3 backticks");
     }
 
@@ -257,7 +257,7 @@ public static partial class Tests
         True(err is not null && err.Contains("unrelated file", StringComparison.OrdinalIgnoreCase), "unrelated overwrite refused: " + err);
 
         var legit = Path.Combine(dir, "scan-report.md");
-        File.WriteAllText(legit, "# Brain Scan report\n\nTool: brainscan 0.2.9\n");
+        File.WriteAllText(legit, "# Brain Scan report\n\nTool: brainscan 0.2.10\n");
         Eq((string?)null, OutputGuard.Check(legit, new[] { Path.Combine(modelDir, "m.gguf") }, force: true), "legit Brain Scan report overwrite allowed with --force");
     }
 
@@ -270,7 +270,7 @@ public static partial class Tests
         True(helpOut.Contains("--no-banner", StringComparison.Ordinal), "--no-banner documented in --help");
         var (pCode, pOut, _) = Cli("--pause", "--version");
         Eq(0, pCode, "--pause accepted in CliApp");
-        True(pOut.Contains("0.2.9", StringComparison.Ordinal), "version printed");
+        True(pOut.Contains("0.2.10", StringComparison.Ordinal), "version printed");
 
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var inst = Path.Combine(root, "installer", "install-context-menu.ps1");

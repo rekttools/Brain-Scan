@@ -154,7 +154,7 @@ WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any m
 
 ### Windows Explorer right-click menu (optional, per-user)
 
-The release package includes `context-menu\install-context-menu.ps1` and `context-menu\uninstall-context-menu.ps1` (no admin rights needed; writes only to `HKCU:\Software\Classes`). Installing adds **Scan with Brain Scan** to `.gguf` files and **Scan folder with Brain Scan** to folders and folder backgrounds, launching `brainscan.exe` directly in a console window with `--pause` so it waits for Enter before closing.
+The release package includes `context-menu\install-context-menu.ps1` and `context-menu\uninstall-context-menu.ps1` (no admin rights needed; writes only to `HKCU:\Software\Classes`). Installing adds **Scan with Brain Scan** to `.gguf` files and **Scan folder with Brain Scan** to folders and folder backgrounds, launching `brainscan.exe` directly in a console window with `--pause` so it waits for Enter before closing. Each menu entry runs `brainscan check ... --full --pause`, so a right-click runs the full check: all nine checks, including the online base-model comparison, the hidden-behavior and quality prompt tests, add-on files and the load test. Folders are checked model by model.
 
 To install, open PowerShell in the `context-menu` folder of the release package and run:
 
@@ -220,6 +220,7 @@ Finding `code` values are stable and meant for scripts.
 
 ```text
 brainscan check <file.gguf> [options]
+brainscan check <folder> [options]      # checks every model in the folder
 brainscan check --ollama NAME[:TAG] [options]
 ```
 
@@ -261,7 +262,8 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 | `--json` | JSON on stdout. Details, data, and template text are always included. |
 | `--report FILE` | Also save a report. `.json` gives JSON, anything else gives Markdown. |
 | `--force` | Allow `--report` to replace an existing file. |
-| `--quick`, `--full`, `--threads N`, `--expect-sha256 HEX` | Same as the health scan. `check` always hashes the whole file. |
+| `--full` | Turns on `--online`, `--load-test` and `--prompt-tests` together, and reads every byte. For a standalone GGUF file that is not in Ollama, Brain Scan creates a temporary Ollama model (`brainscan-tmp-XXXXXXXX`) for the prompt tests and the load test, then unloads and removes it, also on Ctrl-C. If another model is already loaded in Ollama, the temporary model is not created and those checks say so. |
+| `--quick`, `--threads N`, `--expect-sha256 HEX` | Same as the health scan. `check` always hashes the whole file. |
 
 **Exit codes.** 0 the overall result is GOOD, 1 WARNING, 2 BAD, 3 error (bad arguments, file not found, unreadable file, cancelled). A check that was not run does not change the code. The overall result is the worst of the file-health verdict and the nine checks.
 

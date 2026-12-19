@@ -37,17 +37,17 @@ $entries = @(
     @{
         Key     = "HKCU:\Software\Classes\SystemFileAssociations\.gguf\shell\BrainScan"
         Label   = "Scan with Brain Scan"
-        Command = "`"$conhost`" `"$ExePath`" check `"%1`" --pause"
+        Command = "`"$conhost`" `"$ExePath`" check `"%1`" --full --pause"
     },
     @{
         Key     = "HKCU:\Software\Classes\Directory\shell\BrainScan"
         Label   = "Scan folder with Brain Scan"
-        Command = "`"$conhost`" `"$ExePath`" `"%1\.`" --pause"
+        Command = "`"$conhost`" `"$ExePath`" check `"%1\.`" --full --pause"
     },
     @{
         Key     = "HKCU:\Software\Classes\Directory\Background\shell\BrainScan"
         Label   = "Scan folder with Brain Scan"
-        Command = "`"$conhost`" `"$ExePath`" `"%V\.`" --pause"
+        Command = "`"$conhost`" `"$ExePath`" check `"%V\.`" --full --pause"
     }
 )
 

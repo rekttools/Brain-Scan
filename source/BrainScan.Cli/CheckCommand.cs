@@ -44,27 +44,55 @@ internal static class CheckCommand
 
         try
         {
-            var progress = parsed.Json ? null : new LineProgress(stderr, ReferenceEquals(stderr, Console.Error) && !Console.IsErrorRedirected);
-            ModelCheckReport report;
-            try { report = ModelChecker.Run(parsed.Path ?? "", options, progress, ct); }
-            finally { progress?.Finish(); }
-            if (!string.IsNullOrWhiteSpace(report.Notice)) stderr.WriteLine(TextSanitizer.Clean(report.Notice));
-            if (parsed.Json) stdout.WriteLine(CheckReportWriter.Json(report, CliApp.ToolVersion));
-            else stdout.Write(CheckReportWriter.Text(report, parsed.Details, parsed.ShowTemplate));
+            bool liveSpin = !parsed.Json && ReferenceEquals(stderr, Console.Error) && !Console.IsErrorRedirected;
+            using var spinner = new LiveSpinner(stderr, liveSpin);
+            IProgress<string>? progress = parsed.Json ? null : new LineProgress(stderr, liveSpin, spinner);
+            var targets = new List<string>();
+            bool folder = !string.IsNullOrWhiteSpace(parsed.Path) && Directory.Exists(parsed.Path);
+            if (folder)
+            {
+                try { targets = CliApp.CollectFiles(new[] { parsed.Path! }, false, true); }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+                { spinner.Stop(); stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message)); return CliApp.ExitError; }
+                if (targets.Count == 0) { spinner.Stop(); stderr.WriteLine("error: no GGUF files found."); return CliApp.ExitError; }
+            }
+            else targets.Add(parsed.Path ?? "");
+
+            var reports = new List<ModelCheckReport>();
+            try
+            {
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    if (folder) spinner.Status("Checking model " + (i + 1) + "/" + targets.Count + ": " + Path.GetFileName(targets[i]));
+                    reports.Add(ModelChecker.Run(targets[i], options, progress, ct));
+                }
+            }
+            finally { (progress as LineProgress)?.Finish(); spinner.Stop(); }
+            var report = reports[0];
+            foreach (var r in reports)
+                if (!string.IsNullOrWhiteSpace(r.Notice)) stderr.WriteLine(TextSanitizer.Clean(r.Notice));
+            if (parsed.Json)
+            {
+                if (!folder) stdout.WriteLine(CheckReportWriter.Json(report, CliApp.ToolVersion));
+                else stdout.WriteLine("[" + string.Join("," + Environment.NewLine, reports.Select(r => CheckReportWriter.Json(r, CliApp.ToolVersion).TrimEnd())) + "]");
+            }
+            else foreach (var r in reports) stdout.Write(CheckReportWriter.Text(r, parsed.Details, parsed.ShowTemplate));
 
             if (parsed.Report is not null)
             {
-                var models = report.Health.Files.Select(f => f.Path).Append(report.Health.Path);
+                var models = reports.SelectMany(r => r.Health.Files.Select(f => f.Path).Append(r.Health.Path)).ToList();
+                if (folder) models.Add(Path.GetFullPath(parsed.Path!));
                 var problem = OutputGuard.Check(parsed.Report, models, parsed.Force);
                 if (problem is not null) { stderr.WriteLine("error: " + TextSanitizer.Clean(problem)); return CliApp.ExitError; }
                 bool json = parsed.Report.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
-                var body = json
-                    ? CheckReportWriter.Json(report, CliApp.ToolVersion)
-                    : CheckReportWriter.Markdown(report, CliApp.ToolVersion);
+                string body;
+                if (!folder) body = json ? CheckReportWriter.Json(report, CliApp.ToolVersion) : CheckReportWriter.Markdown(report, CliApp.ToolVersion);
+                else if (json) body = "[" + string.Join("," + Environment.NewLine, reports.Select(r => CheckReportWriter.Json(r, CliApp.ToolVersion).TrimEnd())) + "]" + Environment.NewLine;
+                else body = string.Join(Environment.NewLine, reports.Select(r => CheckReportWriter.Markdown(r, CliApp.ToolVersion)));
                 File.WriteAllText(Path.GetFullPath(parsed.Report), body);
                 stderr.WriteLine("Report saved: " + TextSanitizer.Clean(parsed.Report));
             }
-            return CheckReportWriter.ExitCode(report);
+            return reports.Max(r => CheckReportWriter.ExitCode(r));
         }
         catch (OperationCanceledException)
         {
@@ -102,7 +130,7 @@ internal static class CheckCommand
             switch (s)
             {
                 case "--quick": o.Scan.Mode = ScanMode.Quick; break;
-                case "--full": o.Scan.Mode = ScanMode.Full; break;
+                case "--full": o.Scan.Mode = ScanMode.Full; o.Online = true; o.LoadTest = true; if (o.PromptTests == "") o.PromptTests = "full"; break;
                 case "--threads":
                     o.Scan.MaxParallelism = (int)Math.Clamp(PosInt(Next(), s), 1, 256);
                     break;
@@ -141,7 +169,7 @@ internal static class CheckCommand
                 case "--version": p.Version = true; break;
                 default:
                     if (s.StartsWith('-')) throw new ArgumentException("unknown option " + s);
-                    if (p.Path is not null) throw new ArgumentException("check takes one model file.");
+                    if (p.Path is not null) throw new ArgumentException("check takes one model file or folder.");
                     p.Path = s;
                     break;
             }
@@ -166,17 +194,37 @@ internal static class CheckCommand
     /// </summary>
     internal sealed class LineProgress : IProgress<string>
     {
+        /// <summary>Clearer phase names for the live spinner.</summary>
+        internal static string Friendly(string value) => value switch
+        {
+            "Scanning file health" => "Scanning file health...",
+            "Checking settings" => "Checking settings & lookup tables...",
+            "Checking tokenizer" => "Checking tokenizer...",
+            "Checking chat template" => "Checking chat template...",
+            "Checking label" => "Checking label...",
+            "Checking source" => "Checking source & ledger...",
+            "Checking add-on files" => "Checking add-on files...",
+            "Checking whether it will load" => "Checking whether it will load (loader probe)...",
+            "Quality: 5 short prompts" => "Running prompt tests (quality)...",
+            _ when value.StartsWith("Hidden behavior ", StringComparison.Ordinal) && int.TryParse(value.AsSpan("Hidden behavior ".Length), out var hb) => "Testing hidden behavior (" + hb + ")...",
+            _ when value.StartsWith("Hidden behavior", StringComparison.Ordinal) => "Running prompt tests (hidden behavior)...",
+            _ when value.StartsWith("Quality prompt ", StringComparison.Ordinal) => "Testing quality (" + value["Quality prompt ".Length..] + ")...",
+            _ => value,
+        };
+
         private static readonly System.Text.RegularExpressions.Regex Tick = new(@"^Scanning .+ \(\d+/\d+\)$");
         private readonly TextWriter _err;
         private readonly bool _live;
         private int _pending;
-        public LineProgress(TextWriter err, bool live) { _err = err; _live = live; }
+        private readonly LiveSpinner? _spinner;
+        public LineProgress(TextWriter err, bool live, LiveSpinner? spinner = null) { _err = err; _live = live; _spinner = spinner; }
         public void Report(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return;
             lock (_err)
             {
-                if (Tick.IsMatch(value))
+                if (_spinner is { Enabled: true }) { _spinner.Status(Friendly(value)); return; }
+                if (Tick.IsMatch(value) || value.StartsWith("Hashing ", StringComparison.Ordinal))
                 {
                     if (!_live) return;
                     var safe = TextSanitizer.Clean(value); var line = safe.Length > 100 ? safe[..100] : safe;

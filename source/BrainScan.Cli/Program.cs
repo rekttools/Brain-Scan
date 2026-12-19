@@ -9,7 +9,7 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 bool noBanner = args.Contains("--no-banner");
 bool pause = args.Contains("--pause");
 var rest = args.Where(a => a is not "--no-banner" and not "--pause").ToArray();
-if (pause && !Console.IsOutputRedirected)
+if (!Console.IsOutputRedirected && !Console.IsErrorRedirected)
 {
     try { Console.OutputEncoding = Encoding.UTF8; } catch { }
 }

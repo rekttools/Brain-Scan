@@ -94,7 +94,7 @@ public sealed class ModelReport
 }
 
 /// <summary>Progress updates for UIs.</summary>
-public readonly record struct ScanProgress(string File, int TensorsDone, int TensorsTotal, long BytesRead, string Stage);
+public readonly record struct ScanProgress(string File, int TensorsDone, int TensorsTotal, long BytesRead, string Stage, long BytesTotal = 0);
 
 /// <summary>Scan settings. Defaults are tuned to avoid false alarms; see README.</summary>
 public sealed class ScanOptions

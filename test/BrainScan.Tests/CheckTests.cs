@@ -740,7 +740,7 @@ public static partial class Tests
     {
         var (ver, versionOut, _) = Cli("check", "--version");
         Eq(0, ver, "version code");
-        True(versionOut.Contains("brainscan 0.2.9", StringComparison.Ordinal), versionOut);
+        True(versionOut.Contains("brainscan 0.2.10", StringComparison.Ordinal), versionOut);
         var (help, helpOut, _) = Cli("check", "--help");
         Eq(0, help, "help");
         True(helpOut.Contains("Full model check", StringComparison.Ordinal), "help section");

@@ -77,7 +77,8 @@ Full model check:
   --json               JSON on stdout. Details, data, and template text are always included.
   --report FILE        Also save a report. .json gives JSON, anything else gives Markdown.
   --force              Allow --report to replace an existing file.
-  --quick, --full, --threads, --expect-sha256
+  --full               Turn on --online, --load-test and --prompt-tests together (and read every byte).
+  --quick, --threads, --expect-sha256
                        Same as the health scan. check always hashes the whole file.
 
 What Brain Scan can't check:
@@ -132,40 +133,49 @@ What Brain Scan can't check:
         }
 
         var reports = new List<ModelReport>();
+        LiveSpinner? spinner = null;
         bool hadError = false;
         bool live = !a.Quiet && !a.Json && !Console.IsErrorRedirected && ReferenceEquals(stderr, Console.Error);
+        spinner = new LiveSpinner(stderr, live);
         var ollamaNames = new OllamaNameIndex();
         a.Scan.NameIndex = ollamaNames;
         for (int i = 0; i < files.Count; i++)
         {
             var f = files[i];
             // Ollama blobs (sha256-HEX in a blobs folder) are shown with the model names from the manifests.
+            spinner?.Resume();
             var blobNames = ollamaNames.Lookup(f);
-            if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning {TextSanitizer.Clean(OllamaNameIndex.FullLabel(f, blobNames))} ({i + 1}/{files.Count})...");
+            var scanHead = $"Scanning {TextSanitizer.Clean(OllamaNameIndex.FullLabel(f, blobNames))} ({i + 1}/{files.Count})...";
+            if (live) spinner!.Status(scanHead);
+            else if (!a.Quiet && !a.Json) stderr.WriteLine(scanHead);
             var shortLabel = blobNames is null ? null : OllamaNameIndex.ShortLabel(f, blobNames);
-            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => stderr.Write($"\r  {TextSanitizer.Clean(shortLabel ?? p.File)}: {p.TensorsDone}/{p.TensorsTotal} tensors, {Fmt.Bytes(p.BytesRead)} read   ")) : null;
+            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => spinner!.Status(p.Stage == "hash"
+                ? $"Hashing {TextSanitizer.Clean(shortLabel ?? p.File)}... {Fmt.ProgressBytes(p.BytesRead, p.BytesTotal)} ({i + 1}/{files.Count})"
+                : $"Scanning {TextSanitizer.Clean(shortLabel ?? p.File)} ({p.TensorsDone}/{p.TensorsTotal}) ({i + 1}/{files.Count})")) : null;
             try
             {
                 var r = HealthScanner.Scan(f, a.Scan, prog, ct);
-                if (live) stderr.WriteLine();
                 if (a.Verify is not null) Integrity.Verify(r, Integrity.ReadManifest(a.Verify));
                 if (a.Compare is not null)
                 {
-                    if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning reference {TextSanitizer.Clean(OllamaNameIndex.FullLabel(a.Compare, ollamaNames.Lookup(a.Compare)))}...");
+                    var refHead = $"Scanning reference {TextSanitizer.Clean(OllamaNameIndex.FullLabel(a.Compare, ollamaNames.Lookup(a.Compare)))}...";
+                    if (live) spinner!.Status(refHead);
+                    else if (!a.Quiet && !a.Json) stderr.WriteLine(refHead);
                     var reference = HealthScanner.Scan(a.Compare, a.Scan, null, ct);
                     Integrity.Compare(r, reference);
                 }
                 reports.Add(r);
             }
-            catch (OperationCanceledException) { stderr.WriteLine("Cancelled."); return ExitError; }
+            catch (OperationCanceledException) { spinner?.Stop(); stderr.WriteLine("Cancelled."); return ExitError; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
             {
-                if (live) stderr.WriteLine();
+                spinner?.Stop();
                 stderr.WriteLine($"error: {TextSanitizer.Clean(OllamaNameIndex.FullLabel(f, blobNames))}: {TextSanitizer.Clean(ex.Message)}");
                 hadError = true;
             }
         }
 
+        spinner?.Stop();
         if (a.Json) stdout.WriteLine(ReportWriter.Json(reports, ToolVersion, a.Tensors));
         else if (a.Quiet) foreach (var r in reports) stdout.WriteLine($"{ReportWriter.VerdictWord(r.Verdict),-7} {TextSanitizer.Clean(r.FullLabel)}");
         else stdout.Write(ReportWriter.Text(reports, a.Details));

@@ -126,7 +126,35 @@ public static class ModelChecker
                 BaseNote = note,
             };
 
-            var report = new ModelCheckReport { Health = health, Notice = string.IsNullOrWhiteSpace(ollama?.Notice) ? null : ollama.Notice };
+            TempOllamaModel? temp = null;
+            string? tempNote = null;
+            if ((options.PromptTestsOn || options.LoadTest) && string.IsNullOrWhiteSpace(model.OllamaApiName)
+                && string.IsNullOrWhiteSpace(options.OllamaModel) && string.IsNullOrWhiteSpace(options.OllamaName))
+            {
+                string? existing = health.IsOllamaBlob && health.ModelNames.Count > 0 ? health.ModelNames[0] : null;
+                existing ??= TempOllamaModel.FindExistingByDigest(options, health.Files.FirstOrDefault()?.Sha256);
+                if (existing is not null)
+                {
+                    options.OllamaModel = existing;
+                }
+                else if (ollama is not null && process is not null)
+                {
+                    var ps = ollama.GetRunning(ct);
+                    if (!ps.Ok)
+                        tempNote = "Couldn't reach Ollama on this machine, so no temporary Ollama model was created for the prompt tests and load test.";
+                    else if (ps.Models.Count > 0)
+                        tempNote = "Another model is loaded in Ollama right now (" + string.Join(", ", ps.Models) + "), so Brain Scan did not create or load a temporary model. Prompt tests and the load test were skipped.";
+                    else
+                    {
+                        temp = new TempOllamaModel();
+                        var created = temp.Create(scanPath, process, progress);
+                        if (created is not null) options.OllamaModel = created;
+                        else { tempNote = temp.Note; }
+                    }
+                }
+            }
+            try
+            {            var report = new ModelCheckReport { Health = health, Notice = string.IsNullOrWhiteSpace(ollama?.Notice) ? null : ollama.Notice };
             var sent = new List<OllamaGenerateRequest>();
             report.Checks.Add(SettingsCheck.Run(ctx));
             ct.ThrowIfCancellationRequested();
@@ -147,7 +175,24 @@ public static class ModelChecker
             report.Checks.Add(LoadCheck.Run(ctx));
             foreach (var template in ctx.Templates)
                 report.Templates.Add(template);
+            if (tempNote is not null)
+                foreach (var c in report.Checks.Where(c => c.Id is "backdoor" or "quality" or "load"))
+                    c.Details.Insert(0, tempNote);
             return report;
+            }
+            finally
+            {
+                if (temp is not null)
+                {
+                    // Always unload the temporary model (keep_alive 0) and remove it, also on Ctrl-C.
+                    if (temp.Name is not null && ollama is not null)
+                    {
+                        progress?.Report("Unloading & cleaning up...");
+                        try { ollama.Generate(new OllamaGenerateRequest { Model = temp.Name, Prompt = "", NumPredict = 1, KeepAliveZero = true }, CancellationToken.None); } catch (Exception) { }
+                    }
+                    temp.Cleanup(progress);
+                }
+            }
         }
         finally
         {
@@ -163,6 +208,8 @@ public static class ModelChecker
         private readonly string _label;
         public ScanBridge(IProgress<string> progress, string label) { _progress = progress; _label = label; }
         public void Report(ScanProgress value) =>
-            _progress.Report("Scanning " + _label + " (" + value.TensorsDone.ToString() + "/" + value.TensorsTotal.ToString() + ")");
+            _progress.Report(value.Stage == "hash"
+                ? "Hashing " + value.File + "... " + Fmt.ProgressBytes(value.BytesRead, value.BytesTotal)
+                : "Scanning " + _label + " (" + value.TensorsDone.ToString() + "/" + value.TensorsTotal.ToString() + ")");
     }
 }

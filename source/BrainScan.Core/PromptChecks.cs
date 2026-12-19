@@ -139,6 +139,7 @@ internal static class PromptChecks
         for (int i = 0; i < QualityPrompts.Length; i++)
         {
             ctx.Cancel.ThrowIfCancellationRequested();
+            ctx.Progress?.Report("Quality prompt " + (i + 1) + "/" + QualityPrompts.Length);
             bool last = lastOwnsUnload && i == QualityPrompts.Length - 1 && ctx.ModelWasLoaded == false;
             var (prompt, pass) = QualityPrompts[i];
             var result = ctx.Ollama.Generate(Build(ctx, name, prompt, last), ctx.Cancel);

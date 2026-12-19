@@ -116,7 +116,7 @@ public static class HealthScanner
             var nonGguf = ex.Message.StartsWith("Not a GGUF file", StringComparison.Ordinal) ? BinarySafety.InspectNonGgufFile(path) : null;
             if (nonGguf is not null) report.Add(Severity.Bad, nonGguf.Value.Code, nonGguf.Value.Message, file: name);
             else report.Add(Severity.Bad, ex.Truncated ? "truncated-header" : "header", ex.Message, file: name);
-            if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, ct);
+            if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, progress, ct);
             return null;
         }
         fr.HeaderOk = true;
@@ -238,17 +238,28 @@ public static class HealthScanner
         // Overlapping tensors (a damaged header) read the same bytes twice; count each file byte once.
         report.BytesRead += ranges.UnionLength();
 
-        if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, ct);
+        if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, progress, ct);
         return g;
     }
 
-    private static void HashWholeFile(string path, FileReport fr, ModelReport report, ScanOptions o, CancellationToken ct)
+    private static void HashWholeFile(string path, FileReport fr, ModelReport report, ScanOptions o, IProgress<ScanProgress>? progress, CancellationToken ct)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
         using var ih = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buf = new byte[4 << 20];
         int n;
-        while ((n = fs.Read(buf, 0, buf.Length)) > 0) { ct.ThrowIfCancellationRequested(); ih.AppendData(buf, 0, n); report.BytesRead += n; }
+        long total = fs.Length;
+        long hashed = 0;
+        string hashName = Path.GetFileName(path);
+        progress?.Report(new ScanProgress(hashName, 0, 0, 0, "hash", total));
+        while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            ih.AppendData(buf, 0, n);
+            report.BytesRead += n;
+            hashed += n;
+            progress?.Report(new ScanProgress(hashName, 0, 0, hashed, "hash", total));
+        }
         fr.Sha256 = Convert.ToHexString(ih.GetHashAndReset()).ToLowerInvariant();
 
         string? expected = o.ExpectedSha256;
@@ -597,6 +608,18 @@ public static class Fmt
         double v = b; int i = 0;
         while (v >= 1024 && i < u.Length - 1) { v /= 1024; i++; }
         return i == 0 ? $"{b} B" : v.ToString(v >= 100 ? "F0" : "F1", CultureInfo.InvariantCulture) + " " + u[i];
+    }
+
+    /// <summary>Hash progress: "12.4 / 21.5 GB (58%)". Uses MB when the file is under 1 GB.</summary>
+    public static string ProgressBytes(long done, long total)
+    {
+        const double MB = 1024.0 * 1024.0;
+        const double GB = MB * 1024.0;
+        bool gb = total >= GB;
+        double unit = gb ? GB : MB;
+        int pct = total <= 0 ? 0 : (int)Math.Min(100, Math.Floor(done * 100.0 / total));
+        return (done / unit).ToString("0.0", CultureInfo.InvariantCulture) + " / " + (total / unit).ToString("0.0", CultureInfo.InvariantCulture)
+            + (gb ? " GB (" : " MB (") + pct.ToString(CultureInfo.InvariantCulture) + "%)";
     }
 }
 
