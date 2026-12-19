@@ -41,6 +41,7 @@ Output:
   -q, --quiet          One line per model.
   Ollama blobs (sha256-... in a blobs folder) are shown with their model:tag names, read from the
   manifests next to the blobs folder. A blob that no manifest lists shows "(not in any manifest)".
+  --no-banner          Do not show the startup banner.
   --version, -h, --help
 
 Exit codes: 0 Good, 1 Warning, 2 Bad, 3 error.

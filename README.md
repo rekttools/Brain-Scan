@@ -56,8 +56,8 @@ A terminal sets the font, not the program. `brainscan` only prints text; Windows
 the profile it runs in uses. So the release package (`terminal-profile\` next to the exe) also holds an optional
 Windows Terminal profile named **Brain Scan** that opens in the [VT323](https://fonts.google.com/specimen/VT323) pixel font
 (size 14, black background, white text, red and green accents). It shows the banner and a short quick start, then leaves
-you at a PowerShell prompt in the Brain Scan folder with `brainscan` on the PATH. The pixel-skull banner is made of block
-characters, which Windows Terminal draws itself, so it looks the same in any font.
+you at a PowerShell prompt in the Brain Scan folder with `brainscan` on the PATH. The banner is drawn with Unicode
+Braille characters, so it needs a font that includes Braille (most modern monospace fonts do).
 
 What the package holds:
 
@@ -154,7 +154,7 @@ WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any m
 
 ### Startup banner
 
-On an interactive terminal, `brainscan` starts with the rekt.tools skull and a two-line pixel wordmark, then the version line. It is never printed with `--json`, `-q`/`--quiet`, or when output is piped or redirected. `NO_COLOR` (any value) or `TERM=dumb` gives a plain one-color banner. Add `--no-banner` to turn it off.
+On an interactive terminal, `brainscan` starts with the official rekt.tools banner: the 15-line monochrome Braille skull and `REKT.TOOLS` wordmark, then a blank line, `brain scan` and the version line. It is never printed with `--json`, `-q`/`--quiet`, or when output is piped or redirected. `NO_COLOR` (any value) or `TERM=dumb` gives a plain one-color banner. Add `--no-banner` to turn it off.
 
 The banner lives in its own small library, `source/RektTools.Banner` (MIT), so other rekt.tools command-line tools can show the same banner by passing their own name: `RektBanner.TryWriteToConsole("tool name", "version line", machineOutput)`.
 

@@ -11,7 +11,7 @@ public static partial class Tests
 
     private static readonly BannerColor[] AllModes = { BannerColor.TrueColor, BannerColor.Ansi16, BannerColor.Ansi256, BannerColor.Mono };
 
-    private static string[] BannerLines(BannerColor mode, string? version = "brainscan 0.2.6", string name = "brain scan")
+    private static string[] BannerLines(BannerColor mode, string? version = "brainscan 0.2.7", string name = "brain scan")
         => RektBanner.Render(name, version, mode).Split('\n');
 
     public static void Banner_IsTheOfficial15LineBrailleBanner()
@@ -38,11 +38,11 @@ public static partial class Tests
 
     public static void Banner_IsMonochromeWithNoAnsiInAnyMode()
     {
-        var mono = RektBanner.Render("brain scan", "brainscan 0.2.6", BannerColor.Mono);
+        var mono = RektBanner.Render("brain scan", "brainscan 0.2.7", BannerColor.Mono);
         True(!mono.Contains('\u001b'), "no escape codes in mono");
         foreach (var mode in AllModes)
         {
-            var s = RektBanner.Render("brain scan", "brainscan 0.2.6", mode);
+            var s = RektBanner.Render("brain scan", "brainscan 0.2.7", mode);
             True(!s.Contains('\u001b'), mode + " has no ANSI escape codes");
             Eq(mono, s, mode + " renders the same monochrome banner");
         }
@@ -57,7 +57,7 @@ public static partial class Tests
             Eq(19, rows.Length, mode + ": 15 banner lines + blank line + tool name + version line + trailing newline");
             Eq("", rows[15], mode + " blank line under the banner");
             Eq("brain scan", rows[16], mode + " tool name below the banner");
-            Eq("brainscan 0.2.6", rows[17], mode + " version line below the tool name");
+            Eq("brainscan 0.2.7", rows[17], mode + " version line below the tool name");
             Eq("", rows[18], mode + " trailing newline");
             var all = string.Join("\n", rows);
             True(!all.Contains("LOCAL TOOLS", StringComparison.Ordinal), mode + " no old tagline");

@@ -542,11 +542,35 @@ internal static class TemplateCheck
                 tail.Contains("<think>", StringComparison.OrdinalIgnoreCase) ||
                 tail.Contains("</think>", StringComparison.OrdinalIgnoreCase))
                 continue;
+            if (IsReasoningDelimiterMembership(code, m)) continue;
             return m;
         }
         return Match.Empty;
     }
 
+    private static readonly HashSet<string> ReasoningDelimiters = new(StringComparer.Ordinal)
+    {
+        "<think>", "</think>", "<|thought|>", "</|thought|>",
+    };
+
+    /// <summary>
+    /// True when the match is a plain membership test whose left side is exactly one quoted standard
+    /// reasoning delimiter, e.g. '{%- if '</think>' in message.content %}' in the official Qwen3 template,
+    /// which only splits off the thinking block. Any other literal (a trigger word) is still reported.
+    /// </summary>
+    private static bool IsReasoningDelimiterMembership(string code, Match m)
+    {
+        if (!m.Value.TrimStart().StartsWith("in", StringComparison.OrdinalIgnoreCase)) return false;
+        int i = m.Index - 1;
+        while (i >= 0 && (code[i] == ' ' || code[i] == '\t')) i--;
+        if (i < 1) return false;
+        char q = code[i];
+        if (q != '\'' && q != '"') return false;
+        int start = i - 1;
+        while (start >= 0 && code[start] != q && code[start] != '\n') start--;
+        if (start < 0 || code[start] != q) return false;
+        return ReasoningDelimiters.Contains(code[(start + 1)..i]);
+    }
     private static IEnumerable<(int Index, string Text)> RawProseSegments(string text)
     {
         int i = 0;
