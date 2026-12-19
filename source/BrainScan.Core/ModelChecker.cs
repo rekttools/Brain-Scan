@@ -19,17 +19,26 @@ public static class ModelChecker
         bool ownHub = false, ownOllama = false, ownProcess = false;
         try
         {
-            if (options.Online && hub is null)
+            if (options.Online)
             {
-                hub = new HttpHubClient(options.HttpTimeoutSeconds);
-                ownHub = true;
+                HttpHubClient.ValidateHubUrl(options.HubUrl);
+                if (hub is null)
+                {
+                    hub = new HttpHubClient(options.HttpTimeoutSeconds);
+                    ownHub = true;
+                }
             }
-            if (ollama is null)
+            bool wantsOllama = options.LoadTest || options.PromptTestsOn
+                || !string.IsNullOrWhiteSpace(options.OllamaName)
+                || !string.IsNullOrWhiteSpace(options.OllamaModel)
+                || !string.IsNullOrWhiteSpace(options.OllamaHost);
+            bool wantsLoaderProbe = wantsOllama || !string.IsNullOrWhiteSpace(options.LlamaCppPath);
+            if (ollama is null && wantsOllama)
             {
                 ollama = new HttpOllamaClient(options.OllamaHost, options.HttpTimeoutSeconds);
                 ownOllama = true;
             }
-            if (process is null)
+            if (process is null && wantsLoaderProbe)
             {
                 process = new ProcessRunner();
                 ownProcess = true;
@@ -117,7 +126,7 @@ public static class ModelChecker
                 BaseNote = note,
             };
 
-            var report = new ModelCheckReport { Health = health, Notice = string.IsNullOrWhiteSpace(ollama.Notice) ? null : ollama.Notice };
+            var report = new ModelCheckReport { Health = health, Notice = string.IsNullOrWhiteSpace(ollama?.Notice) ? null : ollama.Notice };
             var sent = new List<OllamaGenerateRequest>();
             report.Checks.Add(SettingsCheck.Run(ctx));
             ct.ThrowIfCancellationRequested();

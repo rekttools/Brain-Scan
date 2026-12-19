@@ -115,7 +115,7 @@ internal static class CheckCommand
                 case "--ollama-model": o.OllamaModel = Next(); break;
                 case "--ollama-host": o.OllamaHost = Next(); break;
                 case "--online": o.Online = true; break;
-                case "--hub-url": o.HubUrl = Next(); break;
+                case "--hub-url": var hubUrl = Next(); HttpHubClient.ValidateHubUrl(hubUrl); o.HubUrl = hubUrl; break;
                 case "--base": o.Base = Next(); break;
                 case "--source-repo": o.SourceRepo = Next(); break;
                 case "--reference": o.ReferencePath = Next(); break;
@@ -136,6 +136,7 @@ internal static class CheckCommand
                 case "--json": p.Json = true; break;
                 case "--report": p.Report = Next(); break;
                 case "--force": p.Force = true; break;
+                case "--pause": break;
                 case "-h": case "--help": case "/?": p.Help = true; break;
                 case "--version": p.Version = true; break;
                 default:

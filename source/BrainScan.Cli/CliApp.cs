@@ -42,6 +42,7 @@ Output:
   Ollama blobs (sha256-... in a blobs folder) are shown with their model:tag names, read from the
   manifests next to the blobs folder. A blob that no manifest lists shows "(not in any manifest)".
   --no-banner          Do not show the startup banner.
+  --pause              Wait for Enter before closing (interactive terminals only).
   --version, -h, --help
 
 Exit codes: 0 Good, 1 Warning, 2 Bad, 3 error.
@@ -237,6 +238,7 @@ What Brain Scan can't check:
                 case "--report": a.Report = Next(); break;
                 case "--force": a.Force = true; break;
                 case "-q": case "--quiet": a.Quiet = true; break;
+                case "--pause": break;
                 case "-h": case "--help": case "/?": a.Help = true; break;
                 case "--version": a.Version = true; break;
                 case "--": while (i + 1 < argv.Length) a.Paths.Add(argv[++i]); break;
@@ -263,7 +265,7 @@ What Brain Scan can't check:
                 var eo = new EnumerationOptions
                 {
                     RecurseSubdirectories = recursive, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive,
-                    AttributesToSkip = recursive ? FileAttributes.ReparsePoint : 0,
+                    AttributesToSkip = FileAttributes.ReparsePoint,
                 };
                 foreach (var f in Directory.EnumerateFiles(full, "*", eo))
                 {
@@ -295,20 +297,110 @@ public static class OutputGuard
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var outFull = Path.GetFullPath(outPath);
         var outDir = Path.GetDirectoryName(outFull) ?? "";
+        if (!Directory.Exists(outDir)) return $"output folder does not exist: {outDir}";
+        if (IsReparsePoint(outFull) || HasReparsePointInChain(outDir))
+            return $"refusing to write through a symbolic link or junction: {outPath}";
+
+        var resolvedOutDir = ResolveRealDirectory(outDir);
+        var resolvedOutFull = Path.Combine(resolvedOutDir, Path.GetFileName(outFull));
         foreach (var m in modelPaths)
         {
-            var mf = Path.GetFullPath(m);
-            if (string.Equals(mf, outFull, cmp))
+            var mf = ResolveRealPath(Path.GetFullPath(m));
+            if (string.Equals(mf, outFull, cmp) || string.Equals(mf, resolvedOutFull, cmp))
             {
                 var names = new OllamaNameIndex().Lookup(mf);
                 return $"refusing to write over a model file: {outPath}" + (names is null ? "" : " (" + OllamaNameIndex.FullLabel(mf, names) + ")");
             }
             var md = Directory.Exists(mf) ? mf : Path.GetDirectoryName(mf) ?? "";
-            if (string.Equals(Path.TrimEndingDirectorySeparator(md), Path.TrimEndingDirectorySeparator(outDir), cmp))
+            var resolvedMd = ResolveRealDirectory(md);
+            if (string.Equals(Path.TrimEndingDirectorySeparator(resolvedMd), Path.TrimEndingDirectorySeparator(resolvedOutDir), cmp))
                 return $"refusing to write {Path.GetFileName(outFull)} into a model folder. Save it somewhere else.";
         }
-        if (!Directory.Exists(outDir)) return $"output folder does not exist: {outDir}";
-        if (File.Exists(outFull) && !force) return $"{outPath} already exists (use --force to replace it).";
+        if (File.Exists(outFull))
+        {
+            if (!force) return $"{outPath} already exists (use --force to replace it).";
+            if (!LooksLikeBrainScanOutput(outFull))
+                return $"refusing to overwrite an unrelated file with --force: {outPath} (it does not look like a Brain Scan report or manifest).";
+        }
         return null;
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) return false;
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch { return false; }
+    }
+
+    private static bool HasReparsePointInChain(string dir)
+    {
+        try
+        {
+            var cur = new DirectoryInfo(dir);
+            while (cur is not null)
+            {
+                if (cur.Exists && ((cur.Attributes & FileAttributes.ReparsePoint) != 0 || cur.LinkTarget is not null))
+                    return true;
+                cur = cur.Parent;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static string ResolveRealDirectory(string dir)
+    {
+        try
+        {
+            var di = new DirectoryInfo(dir);
+            var target = di.ResolveLinkTarget(returnFinalTarget: true);
+            return target?.FullName ?? di.FullName;
+        }
+        catch { return dir; }
+    }
+
+    private static string ResolveRealPath(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) return ResolveRealDirectory(path);
+            if (File.Exists(path))
+            {
+                var fi = new FileInfo(path);
+                var target = fi.ResolveLinkTarget(returnFinalTarget: true);
+                if (target is not null) return target.FullName;
+            }
+            var d = Path.GetDirectoryName(path);
+            return string.IsNullOrEmpty(d) ? path : Path.Combine(ResolveRealDirectory(d), Path.GetFileName(path));
+        }
+        catch { return path; }
+    }
+
+    private static bool LooksLikeBrainScanOutput(string path)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            if (fi.Length == 0) return true;
+            int len = (int)Math.Min(fi.Length, 4096);
+            var buf = new byte[len];
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                int got = fs.Read(buf, 0, len);
+                if (got <= 0) return true;
+                var head = System.Text.Encoding.UTF8.GetString(buf, 0, got).TrimStart();
+                if (head.StartsWith("# Brain Scan", StringComparison.Ordinal)) return true;
+                if (head.StartsWith("{", StringComparison.Ordinal) &&
+                    (head.Contains("\"tool\": \"brainscan ", StringComparison.Ordinal) ||
+                     head.Contains("\"manifest_version\"", StringComparison.Ordinal) ||
+                     head.Contains("\"content_root\"", StringComparison.Ordinal)))
+                    return true;
+            }
+            return false;
+        }
+        catch { return false; }
     }
 }

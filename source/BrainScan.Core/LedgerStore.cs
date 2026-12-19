@@ -31,12 +31,20 @@ internal static class LedgerStore
         return Path.Combine(root, "BrainScan", "ledger.json");
     }
 
-    public static List<Entry> Load(string path, out string? error)
+    public const long MaxLedgerBytes = 16 * 1024 * 1024;
+
+    public static List<Entry> Load(string path, out string? error, long maxBytes = MaxLedgerBytes)
     {
         error = null;
         if (!File.Exists(path)) return new List<Entry>();
         try
         {
+            var fi = new FileInfo(path);
+            if (fi.Length > maxBytes)
+            {
+                error = "The ledger file is too large to read.";
+                return new List<Entry>();
+            }
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             var list = new List<Entry>();
             if (doc.RootElement.ValueKind != JsonValueKind.Object

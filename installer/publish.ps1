@@ -2,7 +2,7 @@
 # Usage (from the repo root):  powershell -ExecutionPolicy Bypass -File installer\publish.ps1
 # Output: releases\<version>\<rid>\brainscan[.exe], releases\<version>\terminal-profile\ (VT323 Windows Terminal profile
 #         with install.ps1 / uninstall.ps1), LICENSE, THIRD-PARTY-NOTICES.md and releases\<version>\SHA256SUMS.txt
-param([string]$Version = "0.2.7")
+param([string]$Version = "0.2.8")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $env:NUGET_PACKAGES = Join-Path $root "source\packages-cache"
@@ -25,8 +25,12 @@ $prof = Join-Path $outRoot "terminal-profile"
 New-Item -ItemType Directory -Force -Path (Join-Path $prof "icon") | Out-Null
 Copy-Item -Recurse -Force (Join-Path $root "terminal-profile\*") $prof
 Copy-Item -Force (Join-Path $root "assets\icon\Brain-Scan.ico") (Join-Path $prof "icon\Brain-Scan.ico")
+# Per-user Windows Explorer context-menu scripts.
+$cm = Join-Path $outRoot "context-menu"
+New-Item -ItemType Directory -Force -Path $cm | Out-Null
+Copy-Item -Force (Join-Path $root "installer\install-context-menu.ps1"), (Join-Path $root "installer\uninstall-context-menu.ps1") $cm
 Copy-Item -Force (Join-Path $root "LICENSE"), (Join-Path $root "THIRD-PARTY-NOTICES.md") $outRoot
-foreach ($f in (Get-ChildItem -Recurse -File $prof) + (Get-Item (Join-Path $outRoot "LICENSE"), (Join-Path $outRoot "THIRD-PARTY-NOTICES.md"))) {
+foreach ($f in (Get-ChildItem -Recurse -File $prof) + (Get-ChildItem -Recurse -File $cm) + (Get-Item (Join-Path $outRoot "LICENSE"), (Join-Path $outRoot "THIRD-PARTY-NOTICES.md"))) {
     $rel = $f.FullName.Substring($outRoot.Length + 1).Replace("\", "/")
     $sums += ((Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLowerInvariant() + "  " + $rel)
 }

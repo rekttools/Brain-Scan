@@ -152,6 +152,10 @@ WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any m
 - `--json` (scan and check) adds a `model_names` array to every model (empty for ordinary files) and, for Ollama blobs, `in_ollama_manifest`. `--manifest` files get `model_names` as well.
 - This is read-only: manifests are only read, and nothing is ever written in the Ollama folder.
 
+### Windows Explorer right-click menu (optional, per-user)
+
+The release package includes `context-menu\install-context-menu.ps1` and `context-menu\uninstall-context-menu.ps1` (no admin rights needed; writes only to `HKCU:\Software\Classes`). Installing adds **Scan with Brain Scan** to `.gguf` files and **Scan folder with Brain Scan** to folders and folder backgrounds, launching `brainscan.exe` directly in a console window with `--pause` so it waits for Enter before closing.
+
 ### Startup banner
 
 On an interactive terminal, `brainscan` starts with the official rekt.tools banner: the 15-line monochrome Braille skull and `REKT.TOOLS` wordmark, then a blank line, `brain scan` and the version line. It is never printed with `--json`, `-q`/`--quiet`, or when output is piped or redirected. `NO_COLOR` (any value) or `TERM=dumb` gives a plain one-color banner. Add `--no-banner` to turn it off.

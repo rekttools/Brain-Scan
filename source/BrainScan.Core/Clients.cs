@@ -23,12 +23,27 @@ public sealed class HubGet
 /// <summary>GETs public hub files. Timeout defaults to 10 seconds. Sends no model, hash, or path.</summary>
 public sealed class HttpHubClient : IHubClient, IDisposable
 {
+    public const int MaxResponseBytes = 10 * 1024 * 1024; // 10 MB cap
     private readonly HttpClient _http;
+    private readonly int _maxBytes;
 
-    public HttpHubClient(int timeoutSeconds = 10)
+    public HttpHubClient(int timeoutSeconds = 10, int maxResponseBytes = MaxResponseBytes)
     {
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.7");
+        _maxBytes = Math.Max(1024, maxResponseBytes);
+        var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        _http = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.8");
+    }
+
+    public static void ValidateHubUrl(string? hubUrl)
+    {
+        if (string.IsNullOrWhiteSpace(hubUrl))
+            throw new ArgumentException("The --hub-url cannot be empty.");
+        if (!Uri.TryCreate(hubUrl.Trim(), UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
+            throw new ArgumentException("The --hub-url is not a valid URL.");
+        if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)) return;
+        if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && OllamaHosts.IsLoopback(uri)) return;
+        throw new ArgumentException("The --hub-url must use https:// (plain http:// is allowed only for localhost).");
     }
 
     public HubGet Get(string url, CancellationToken ct)
@@ -36,13 +51,29 @@ public sealed class HttpHubClient : IHubClient, IDisposable
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            using var resp = _http.Send(req, ct);
+            using var resp = _http.Send(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            int code = (int)resp.StatusCode;
+            if (code is >= 300 and < 400)
+                return new HubGet { Status = code, Error = "The server returned a redirect (" + code + "), which Brain Scan does not follow." };
+            if (resp.Content.Headers.ContentLength is long cl && cl > _maxBytes)
+                return new HubGet { Status = code, Error = "The server response was too large." };
             using var stream = resp.Content.ReadAsStream(ct);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            var body = reader.ReadToEnd();
+            using var ms = new MemoryStream();
+            var buf = new byte[16384];
+            int total = 0;
+            while (true)
+            {
+                int n = stream.Read(buf, 0, buf.Length);
+                if (n <= 0) break;
+                total += n;
+                if (total > _maxBytes)
+                    return new HubGet { Status = code, Error = "The server response was too large." };
+                ms.Write(buf, 0, n);
+            }
+            var body = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
             if (!resp.IsSuccessStatusCode)
-                return new HubGet { Status = (int)resp.StatusCode, Body = body, Error = "The server returned " + (int)resp.StatusCode + "." };
-            return new HubGet { Ok = true, Status = (int)resp.StatusCode, Body = body };
+                return new HubGet { Status = code, Body = body, Error = "The server returned " + code + "." };
+            return new HubGet { Ok = true, Status = code, Body = body };
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
         {

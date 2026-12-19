@@ -20,7 +20,7 @@ public static class CheckReportWriter
     public static string Text(ModelCheckReport report, bool details, bool showTemplate)
     {
         var sb = new StringBuilder();
-        sb.Append("Brain Scan check: ").AppendLine(report.Health.FullLabel);
+        sb.Append("Brain Scan check: ").AppendLine(TextSanitizer.Clean(report.Health.FullLabel));
         sb.Append("Overall: ").Append(Word(report.Overall));
         int n = report.ProblemCount;
         if (n == 1) sb.Append(" (1 thing to look at)");
@@ -30,7 +30,7 @@ public static class CheckReportWriter
         if (details)
         {
             foreach (var f in report.Health.Findings.Where(f => f.Severity > Severity.Info))
-                sb.Append("      ").AppendLine(f.Message);
+                sb.Append("      ").AppendLine(TextSanitizer.Clean(f.Message));
         }
         foreach (var c in report.Checks)
             Row(sb, c.Status, c.Number, c.Title, c.Reason, c.WhatToDo, details ? true : false, details ? c : null);
@@ -40,7 +40,7 @@ public static class CheckReportWriter
             if (report.Templates.Count == 0) sb.AppendLine("No chat template to show.");
             foreach (var t in report.Templates)
             {
-                sb.Append(t.Source).Append(" (").Append(t.Text.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters, SHA-256 ").Append(t.Sha256).AppendLine("):");
+                sb.Append(TextSanitizer.Clean(t.Source)).Append(" (").Append(t.Text.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters, SHA-256 ").Append(t.Sha256).AppendLine("):");
                 sb.AppendLine(TemplateCheck.ShowHidden(t.Text));
             }
         }
@@ -54,17 +54,17 @@ public static class CheckReportWriter
         var sb = new StringBuilder();
         sb.AppendLine("# Brain Scan check");
         sb.AppendLine();
-        sb.Append("Tool: ").Append(toolVersion).Append(". Model: ").AppendLine(report.Health.FullLabel);
+        sb.Append("Tool: ").Append(toolVersion).Append(". Model: ").AppendLine(TextSanitizer.CleanMarkdown(report.Health.FullLabel));
         sb.Append("Overall: ").AppendLine(Word(report.Overall));
         sb.AppendLine();
-        sb.Append("- **File health** (").Append(Word(HealthStatus(report.Health))).Append("): ").AppendLine(HealthReason(report.Health));
+        sb.Append("- **File health** (").Append(Word(HealthStatus(report.Health))).Append("): ").AppendLine(TextSanitizer.CleanMarkdown(HealthReason(report.Health)));
         foreach (var c in report.Checks)
         {
-            sb.Append("- **").Append(c.Number).Append(" ").Append(c.Title).Append("** (").Append(Word(c.Status)).Append("): ").AppendLine(c.Reason);
+            sb.Append("- **").Append(c.Number).Append(" ").Append(TextSanitizer.CleanMarkdown(c.Title)).Append("** (").Append(Word(c.Status)).Append("): ").AppendLine(TextSanitizer.CleanMarkdown(c.Reason));
             if (!string.IsNullOrWhiteSpace(c.WhatToDo))
-                sb.Append("  - What to do: ").AppendLine(c.WhatToDo);
-            foreach (var d in c.Details) sb.Append("  - ").AppendLine(d);
-            foreach (var kv in c.Data) sb.Append("  - ").Append(kv.Key).Append(": ").AppendLine(kv.Value);
+                sb.Append("  - What to do: ").AppendLine(TextSanitizer.CleanMarkdown(c.WhatToDo));
+            foreach (var d in c.Details) sb.Append("  - ").AppendLine(TextSanitizer.CleanMarkdown(d));
+            foreach (var kv in c.Data) sb.Append("  - ").Append(TextSanitizer.CleanMarkdown(kv.Key)).Append(": ").AppendLine(TextSanitizer.CleanMarkdown(kv.Value));
         }
         if (report.Templates.Count > 0)
         {
@@ -73,11 +73,13 @@ public static class CheckReportWriter
             foreach (var t in report.Templates)
             {
                 sb.AppendLine();
-                sb.Append("### ").Append(t.Source).Append(" (").Append(t.Text.Length.ToString(CultureInfo.InvariantCulture)).AppendLine(" characters)");
+                var safeText = TemplateCheck.ShowHidden(t.Text);
+                var fence = TextSanitizer.MarkdownFence(safeText);
+                sb.Append("### ").Append(TextSanitizer.CleanMarkdown(t.Source)).Append(" (").Append(t.Text.Length.ToString(CultureInfo.InvariantCulture)).AppendLine(" characters)");
                 sb.AppendLine();
-                sb.AppendLine("```text");
-                sb.AppendLine(TemplateCheck.ShowHidden(t.Text));
-                sb.AppendLine("```");
+                sb.Append(fence).AppendLine("text");
+                sb.AppendLine(safeText);
+                sb.AppendLine(fence);
             }
         }
         sb.AppendLine();
@@ -175,15 +177,15 @@ public static class CheckReportWriter
     {
         sb.Append("  ").Append(Tag(status).PadRight(14));
         sb.Append(number is int n ? n.ToString(CultureInfo.InvariantCulture).PadLeft(2) : "  ");
-        sb.Append("  ").Append(title.PadRight(18)).AppendLine(reason);
+        sb.Append("  ").Append(title.PadRight(18)).AppendLine(TextSanitizer.Clean(reason));
         if (!string.IsNullOrWhiteSpace(what) && status is CheckStatus.Warning or CheckStatus.Bad)
-            sb.Append("  ").Append("".PadRight(36)).Append("What to do: ").AppendLine(what);
+            sb.Append("  ").Append("".PadRight(36)).Append("What to do: ").AppendLine(TextSanitizer.Clean(what));
         if (details && check is not null)
         {
             foreach (var d in check.Details)
-                sb.Append("  ").Append("".PadRight(36)).AppendLine(d);
+                sb.Append("  ").Append("".PadRight(36)).AppendLine(TextSanitizer.Clean(d));
             foreach (var kv in check.Data)
-                sb.Append("  ").Append("".PadRight(36)).Append(kv.Key).Append(": ").AppendLine(kv.Value);
+                sb.Append("  ").Append("".PadRight(36)).Append(TextSanitizer.Clean(kv.Key)).Append(": ").AppendLine(TextSanitizer.Clean(kv.Value));
         }
     }
 

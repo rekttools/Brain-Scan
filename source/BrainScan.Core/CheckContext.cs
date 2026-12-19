@@ -405,7 +405,7 @@ internal static class BaseRepo
         if (fromUrl is not null) return (fromUrl, false, null);
         var org = model.Str("general.base_model.0.organization");
         var name = model.Str("general.base_model.0.name");
-        if (org is not null && name is not null && Id.IsMatch(org) && Id.IsMatch(name))
+        if (org is not null && name is not null && IdOk(org + "/" + name))
             return (org + "/" + name, true, "Base repo was guessed from general.base_model organization and name.");
         return (null, false, null);
     }
@@ -413,7 +413,10 @@ internal static class BaseRepo
     public static bool IdOk(string repo)
     {
         var parts = repo.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return parts.Length == 2 && Id.IsMatch(parts[0]) && Id.IsMatch(parts[1]);
+        return parts.Length == 2
+            && Id.IsMatch(parts[0]) && Id.IsMatch(parts[1])
+            && !parts[0].Contains("..", StringComparison.Ordinal)
+            && !parts[1].Contains("..", StringComparison.Ordinal);
     }
 
     public static string? FromUrl(string? url)
@@ -429,9 +432,8 @@ internal static class BaseRepo
         s = s.Trim('/');
         var parts = s.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) return null;
-        // Drop tree/blob/resolve tails.
-        if (parts.Length >= 3 && parts[2] is "tree" or "blob" or "resolve")
-            return parts[0] + "/" + parts[1];
-        return parts[0] + "/" + parts[1];
+        // Drop tree/blob/resolve tails and validate against the strict ORG/NAME allowlist.
+        var candidate = parts[0] + "/" + parts[1];
+        return IdOk(candidate) ? candidate : null;
     }
 }

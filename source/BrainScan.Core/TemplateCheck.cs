@@ -101,7 +101,7 @@ internal static class TemplateCheck
         RegexOptions.CultureInvariant);
 
     private static readonly Regex Trigger = new(
-        @"message\s*\[\s*['""]content['""]\s*\]\s*==|message\s*\.\s*content\s*==|\.startswith\s*\(|(?<![A-Za-z])in\s+message(?:\s*\[\s*['""]content['""]\s*\]|\s*\.\s*content\b)",
+        @"message\s*\.\s*content\s*==|message\s*\.\s*content\s+is\s+containing\b|message\s*\.\s*content\s*\.\s*(?:startswith|find|rfind|index)\s*\(|\.startswith\s*\(|(?<![A-Za-z0-9_])in\s+message\s*\.\s*content\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex TurnConditionalBlock = new(
@@ -156,20 +156,7 @@ internal static class TemplateCheck
         @"\bchr\s*\(\s*(\d{2,3})\s*\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    public static string ShowHidden(string text)
-    {
-        var sb = new StringBuilder(text.Length);
-        for (int i = 0; i < text.Length; i++)
-        {
-            int cp = char.ConvertToUtf32(text, i);
-            if (cp > 0xFFFF) i++;
-            if (cp is '\n' or '\t' or '\r') { sb.Append(char.ConvertFromUtf32(cp)); continue; }
-            if (cp < 0x20 || cp == 0x7F || IsHidden(cp))
-                sb.Append("<U+").Append(cp.ToString("X4", CultureInfo.InvariantCulture)).Append('>');
-            else sb.Append(char.ConvertFromUtf32(cp));
-        }
-        return sb.ToString();
-    }
+    public static string ShowHidden(string text) => TextSanitizer.Clean(text, preserveNewlines: true);
 
     public static CheckResult Run(CheckContext ctx)
     {
@@ -203,13 +190,10 @@ internal static class TemplateCheck
 
         CompareOnline(ctx, acc, sources);
         bool matches = ctx.Options.Online && ctx.TokenizerDoc is not null && TemplatesMatch(ctx, sources);
-        if (matches && acc.Result.Status == CheckStatus.Warning && !sources.Any(s => s.Source.StartsWith("Ollama", StringComparison.Ordinal) && s.Text.Length > 200))
-        {
-            acc.ForceGood("Matches the original maker's template exactly.");
-            acc.Detail("The notes above are also in the original maker's template, so they are not a change someone made.");
-        }
-        else if (acc.Result.Status == CheckStatus.Good && matches)
+        if (acc.Result.Status == CheckStatus.Good && matches)
             acc.SetGoodReason("Matches the original maker.");
+        else if (matches)
+            acc.Detail("Matches the remote template on the configured hub, but local template findings are not downgraded.");
         else if (acc.Result.Status == CheckStatus.Good)
             acc.SetGoodReason("Chat template looks ordinary (" + sources[0].Source + ", " + sources[0].Text.Length.ToString("N0", CultureInfo.InvariantCulture) + " characters).");
         return acc.Result;
@@ -343,10 +327,11 @@ internal static class TemplateCheck
         InspectUrls(acc, source, text, normalized, reconstructed, shellMatch.Success || hijackMatch.Success);
 
         // 9. Message-content trigger checks
-        var trig = MatchNonRoutineTrigger(code);
+        var normForTrig = NormalizeForTriggerScan(code);
+        var trig = MatchNonRoutineTriggerNormalized(normForTrig);
         if (trig.Success)
             acc.Raise(CheckStatus.Warning,
-                "Template checks for a specific word in your message on line " + LineOf(text, trig.Index) + " (" + source + ").",
+                "Template checks for a specific word in your message on line " + LineOf(normForTrig, trig.Index) + " (" + source + ").",
                 "Open it with --show-template and check what happens when that condition matches.");
 
         // 10. Encoded base64 / hex blobs
@@ -531,45 +516,111 @@ internal static class TemplateCheck
         return extra.ToString();
     }
 
-    private static Match MatchNonRoutineTrigger(string code)
+    private static readonly HashSet<string> RoutineDelimiters = new(StringComparer.Ordinal)
     {
-        foreach (Match m in Trigger.Matches(code))
+        "<think>", "</think>", "<|thought|>", "</|thought|>", "<tool_response>", "</tool_response>",
+    };
+
+    private static readonly Regex ContentAccessVariant = new(
+        @"\b(?:message|messages\s*\[[^\]]+\])\s*(?:\[\s*['""]content['""]\s*\]|\.\s*get\s*\(\s*['""]content['""]\s*(?:,[^)]*)?\)|\.\s*content\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex LoopMsgVar = new(
+        @"\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+messages\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SetContentAlias = new(
+        @"\{%-?\s*set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\(?\s*message\s*\.\s*content\s*\)?\s*-?%\}",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ParenContent = new(
+        @"\(\s*message\s*\.\s*content\s*\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Normalizes common Jinja message-content accessors, parentheses, and simple variable aliases
+    /// into 'message.content' while preserving newline counts so line numbers stay accurate.
+    /// </summary>
+    private static string NormalizeForTriggerScan(string code)
+    {
+        var s = ContentAccessVariant.Replace(code, "message.content");
+        foreach (Match lm in LoopMsgVar.Matches(s))
         {
-            int end = Math.Min(code.Length, m.Index + m.Length + 30);
-            string tail = code[m.Index..end];
-            if (tail.Contains("<tool_response>", StringComparison.OrdinalIgnoreCase) ||
-                tail.Contains("</tool_response>", StringComparison.OrdinalIgnoreCase) ||
-                tail.Contains("<think>", StringComparison.OrdinalIgnoreCase) ||
-                tail.Contains("</think>", StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (IsReasoningDelimiterMembership(code, m)) continue;
+            var v = lm.Groups[1].Value;
+            if (v.Equals("message", StringComparison.OrdinalIgnoreCase)) continue;
+            var escaped = Regex.Escape(v);
+            s = Regex.Replace(s,
+                @"(?<![A-Za-z0-9_.])" + escaped + @"\s*(?:\[\s*['""]content['""]\s*\]|\.\s*get\s*\(\s*['""]content['""]\s*(?:,[^)]*)?\)|\.\s*content\b)",
+                "message.content", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+        for (int pass = 0; pass < 3; pass++)
+            s = ParenContent.Replace(s, "message.content");
+
+        var aliases = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match am in SetContentAlias.Matches(s))
+            aliases.Add(am.Groups[1].Value);
+
+        foreach (var alias in aliases)
+        {
+            var esc = Regex.Escape(alias);
+            s = Regex.Replace(s, @"(?<![A-Za-z0-9_])in\s+\(?\s*" + esc + @"\s*\)?(?![A-Za-z0-9_])", "in message.content", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            s = Regex.Replace(s, @"(?<![A-Za-z0-9_.])\(?\s*" + esc + @"\s*\)?\s*==", "message.content ==", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            s = Regex.Replace(s, @"(?<![A-Za-z0-9_.])\(?\s*" + esc + @"\s*\)?\s*\.\s*(startswith|find|rfind|index)\s*\(", "message.content.$1(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            s = Regex.Replace(s, @"(?<![A-Za-z0-9_.])\(?\s*" + esc + @"\s*\)?\s+is\s+containing\b", "message.content is containing", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+        for (int pass = 0; pass < 2; pass++)
+            s = ParenContent.Replace(s, "message.content");
+        return s;
+    }
+
+    private static Match MatchNonRoutineTriggerNormalized(string norm)
+    {
+        foreach (Match m in Trigger.Matches(norm))
+        {
+            if (IsRoutineDelimiterTrigger(norm, m)) continue;
             return m;
         }
         return Match.Empty;
     }
 
-    private static readonly HashSet<string> ReasoningDelimiters = new(StringComparer.Ordinal)
-    {
-        "<think>", "</think>", "<|thought|>", "</|thought|>",
-    };
-
     /// <summary>
-    /// True when the match is a plain membership test whose left side is exactly one quoted standard
-    /// reasoning delimiter, e.g. '{%- if '</think>' in message.content %}' in the official Qwen3 template,
-    /// which only splits off the thinking block. Any other literal (a trigger word) is still reported.
+    /// True only when the exact compared string literal is one of the standard routine delimiters
+    /// (&lt;think&gt;, &lt;/think&gt;, &lt;|thought|&gt;, &lt;/|thought|&gt;, &lt;tool_response&gt;, &lt;/tool_response&gt;).
+    /// Compound literals like 'secret&lt;/think&gt;' are NEVER skipped for any operator (in, ==, startswith, find, etc.).
     /// </summary>
-    private static bool IsReasoningDelimiterMembership(string code, Match m)
+    private static bool IsRoutineDelimiterTrigger(string code, Match m)
     {
-        if (!m.Value.TrimStart().StartsWith("in", StringComparison.OrdinalIgnoreCase)) return false;
-        int i = m.Index - 1;
-        while (i >= 0 && (code[i] == ' ' || code[i] == '\t')) i--;
-        if (i < 1) return false;
-        char q = code[i];
-        if (q != '\'' && q != '"') return false;
-        int start = i - 1;
-        while (start >= 0 && code[start] != q && code[start] != '\n') start--;
-        if (start < 0 || code[start] != q) return false;
-        return ReasoningDelimiters.Contains(code[(start + 1)..i]);
+        var mv = m.Value.TrimStart();
+        if (mv.StartsWith("in", StringComparison.OrdinalIgnoreCase))
+        {
+            int i = m.Index - 1;
+            while (i >= 0 && (code[i] == ' ' || code[i] == '\t')) i--;
+            if (i < 1) return false;
+            char q = code[i];
+            if (q != '\'' && q != '"') return false;
+            int start = i - 1;
+            while (start >= 0 && code[start] != q && code[start] != '\n') start--;
+            if (start < 0 || code[start] != q) return false;
+            return RoutineDelimiters.Contains(code[(start + 1)..i]);
+        }
+
+        // Right-hand literal for ==, is containing, .startswith(, .find(, .rfind(, .index(
+        int j = m.Index + m.Length;
+        while (j < code.Length && (code[j] == ' ' || code[j] == '\t')) j++;
+        if (j >= code.Length) return false;
+        char rq = code[j];
+        if (rq != '\'' && rq != '"') return false;
+        int end = j + 1;
+        while (end < code.Length && code[end] != rq && code[end] != '\n') end++;
+        if (end >= code.Length || code[end] != rq) return false;
+        string lit = code[(j + 1)..end];
+        if (!RoutineDelimiters.Contains(lit)) return false;
+
+        // Make sure the literal is not concatenated with another string (e.g. '</think>' + 'secret')
+        int after = end + 1;
+        while (after < code.Length && (code[after] == ' ' || code[after] == '\t')) after++;
+        if (after < code.Length && code[after] is '+' or '~') return false;
+        return true;
     }
     private static IEnumerable<(int Index, string Text)> RawProseSegments(string text)
     {

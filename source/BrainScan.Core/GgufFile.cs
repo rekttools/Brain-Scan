@@ -101,6 +101,8 @@ public sealed class GgufFile
     public List<string> NullByteMetadataKeys { get; } = new();
     public List<string> ControlCharMetadataKeys { get; } = new();
     public List<string> OversizedMetadataKeys { get; } = new();
+    public List<string> NullByteTensorNames { get; } = new();
+    public List<string> ControlCharTensorNames { get; } = new();
 
     /// <summary>tokenizer.ggml.tokens when a read asked to keep them and the list fit the cap.</summary>
     public IReadOnlyList<string>? TokenizerTokens { get; private set; }
@@ -187,6 +189,8 @@ public sealed class GgufFile
         for (ulong i = 0; i < g.TensorCount; i++)
         {
             var name = r.Str();
+            if (name.Contains('\0')) g.NullByteTensorNames.Add(name.Replace("\0", "\\0"));
+            else if (HasBadControlChar(name)) g.ControlCharTensorNames.Add(name);
             uint nd = r.U32();
             if (nd == 0 || nd > MaxDims) throw new GgufFormatException($"Tensor '{name}' has {nd} dimensions, which is not valid. The header is damaged.");
             var dims = new ulong[nd];
@@ -207,12 +211,7 @@ public sealed class GgufFile
         try { return checked((v + alignment - 1) / alignment * alignment); }
         catch (OverflowException) { throw new GgufFormatException("Header alignment calculation overflowed. The header is damaged."); }
     }
-    private static bool HasBadControlChar(string s)
-    {
-        foreach (char c in s)
-            if ((c < 0x20 && c is not ('\n' or '\r' or '\t')) || c == 0x7F) return true;
-        return false;
-    }
+    private static bool HasBadControlChar(string s) => TextSanitizer.ContainsBadControlOrBidi(s, allowNewlines: true);
 
     private sealed class HeaderReader
     {

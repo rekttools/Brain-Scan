@@ -1,3 +1,4 @@
+using System.Text;
 using BrainScan.Cli;
 using RektTools.Banner;
 
@@ -6,9 +7,21 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 
 // The rekt.tools banner only shows on a live terminal, never in JSON, quiet, piped or redirected output.
 bool noBanner = args.Contains("--no-banner");
-var rest = args.Where(a => a != "--no-banner").ToArray();
+bool pause = args.Contains("--pause");
+var rest = args.Where(a => a is not "--no-banner" and not "--pause").ToArray();
+if (pause && !Console.IsOutputRedirected)
+{
+    try { Console.OutputEncoding = Encoding.UTF8; } catch { }
+}
 bool machine = rest.Any(a => a is "--json" or "-q" or "--quiet");
 bool shown = !noBanner && RektBanner.TryWriteToConsole("brain scan", CliApp.ToolVersion + "  (read-only; offline unless you add --online)", machine);
 if (shown) Console.Out.WriteLine();
-if (shown && rest.Contains("--version")) return CliApp.ExitGood;
-return CliApp.Run(rest, Console.Out, Console.Error, cts.Token);
+int code = (shown && rest.Contains("--version")) ? CliApp.ExitGood : CliApp.Run(rest, Console.Out, Console.Error, cts.Token);
+if (pause && !Console.IsInputRedirected)
+{
+    Console.Out.WriteLine();
+    Console.Out.Write("Press Enter to close...");
+    Console.Out.Flush();
+    try { Console.ReadLine(); } catch { }
+}
+return code;

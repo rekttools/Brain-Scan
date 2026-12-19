@@ -146,7 +146,9 @@ internal static class LoadCheck
             acc.Detail("llama.cpp " + llama + ".");
         }
         if (ollama is null && llama is null)
-            acc.Detail("No Ollama or llama.cpp was found on this machine. That does not change this result.");
+            acc.Detail(ctx.Ollama is null && ctx.Process is null
+                ? "Offline file check: local loader version probes were skipped."
+                : "No Ollama or llama.cpp was found on this machine. That does not change this result.");
     }
 
     private static string FirstLine(string text)

@@ -35,11 +35,12 @@ public static class OllamaModels
         if (s.StartsWith(hf, StringComparison.OrdinalIgnoreCase))
         {
             var rest = s[hf.Length..];
+            if (rest.Contains('\\')) return false;
             var colon = rest.LastIndexOf(':');
             var tag = "latest";
             if (colon > 0 && colon < rest.Length - 1) { tag = rest[(colon + 1)..]; rest = rest[..colon]; }
             var parts = rest.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 2 || tag.Length == 0) return false;
+            if (parts.Length < 2 || !IsSafeSegment(tag) || parts.Any(p => !IsSafeSegment(p))) return false;
             relativeManifest = Path.Combine(new[] { "manifests", "hf.co" }.Concat(parts).Append(tag).ToArray());
             apiName = "hf.co/" + string.Join("/", parts) + ":" + tag;
             hfRepo = string.Join("/", parts);
@@ -49,7 +50,7 @@ public static class OllamaModels
         var model = s;
         var modelTag = "latest";
         if (c > 0 && c < s.Length - 1) { model = s[..c]; modelTag = s[(c + 1)..]; }
-        if (model.Length == 0 || model.Contains('/') || model.Contains('\\') || modelTag.Length == 0) return false;
+        if (!IsSafeSegment(model) || !IsSafeSegment(modelTag)) return false;
         relativeManifest = Path.Combine("manifests", "registry.ollama.ai", "library", model, modelTag);
         apiName = model + ":" + modelTag;
         return true;
@@ -115,6 +116,10 @@ public static class OllamaModels
         }
     }
 
+private static bool IsSafeSegment(string seg) =>
+        seg.Length > 0 && seg != "." && seg != ".." && !seg.Contains("..", StringComparison.Ordinal)
+        && !seg.Contains('/') && !seg.Contains('\\') && !seg.Contains(':') && !seg.Any(char.IsControl);
+
     private static string? BlobPath(string root, JsonElement layer, out string? media)
     {
         media = null;
@@ -123,9 +128,10 @@ public static class OllamaModels
         if (!layer.TryGetProperty("digest", out var digestEl) || digestEl.ValueKind != JsonValueKind.String) return null;
         var digest = digestEl.GetString() ?? "";
         const string prefix = "sha256:";
-        var hex = digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? digest[prefix.Length..] : digest;
-        if (hex.Length == 0) return null;
-        return Path.Combine(root, "blobs", "sha256-" + hex);
+        if (!digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var hex = digest[prefix.Length..];
+        if (hex.Length != 64 || !hex.All(Uri.IsHexDigit)) return null;
+        return Path.Combine(root, "blobs", "sha256-" + hex.ToLowerInvariant());
     }
 
     private static string? ReadLayer(string? path)

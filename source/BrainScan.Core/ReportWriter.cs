@@ -13,31 +13,31 @@ public static class ReportWriter
     public static string Text(IReadOnlyList<ModelReport> reports, bool details = false, int maxReasons = 12)
     {
         var sb = new StringBuilder();
-        int wName = Math.Max(5, Math.Min(60, reports.Count == 0 ? 5 : reports.Max(r => r.Label.Length)));
+        int wName = Math.Max(5, Math.Min(60, reports.Count == 0 ? 5 : reports.Max(r => TextSanitizer.Clean(r.Label).Length)));
         sb.AppendLine($"{"Verdict",-8}  {"Size",9}  {"Tensors",7}  {"Read",9}  {"Time",7}  {"Model".PadRight(wName)}");
         sb.AppendLine(new string('-', 8 + 2 + 9 + 2 + 7 + 2 + 9 + 2 + 7 + 2 + wName));
         foreach (var r in reports)
         {
-            var name = r.Label.Length > wName ? r.Label[..(wName - 1)] + "~" : r.Label;
+            var name = TextSanitizer.Clean(r.Label).Length > wName ? r.Label[..(wName - 1)] + "~" : r.Label;
             sb.AppendLine($"{VerdictWord(r.Verdict),-8}  {Fmt.Bytes(r.TotalBytes),9}  {r.Tensors.Count,7}  {Fmt.Bytes(r.BytesRead),9}  {r.Elapsed.TotalSeconds,6:F1}s  {name}");
         }
         foreach (var r in reports)
         {
             sb.AppendLine();
-            sb.AppendLine($"== {r.FullLabel}: {VerdictWord(r.Verdict)} ({r.Mode.ToString().ToLowerInvariant()} scan)");
+            sb.AppendLine($"== {TextSanitizer.Clean(r.FullLabel)}: {VerdictWord(r.Verdict)} ({r.Mode.ToString().ToLowerInvariant()} scan)");
             var problems = r.Ordered.Where(f => f.Severity > Severity.Info).ToList();
             if (problems.Count == 0) sb.AppendLine("   No problems found.");
-            foreach (var f in problems.Take(maxReasons)) sb.AppendLine("   " + Line(f, r));
+            foreach (var f in problems.Take(maxReasons)) sb.AppendLine("   " + TextSanitizer.Clean(Line(f, r)));
             if (problems.Count > maxReasons) sb.AppendLine($"   ...and {problems.Count - maxReasons} more (use --json for all).");
-            foreach (var f in r.Findings.Where(f => f.Severity == Severity.Info)) sb.AppendLine("   " + Line(f, r));
-            foreach (var kv in r.Info) sb.AppendLine($"   {kv.Key}: {kv.Value}");
+            foreach (var f in r.Findings.Where(f => f.Severity == Severity.Info)) sb.AppendLine("   " + TextSanitizer.Clean(Line(f, r)));
+            foreach (var kv in r.Info) sb.AppendLine($"   {TextSanitizer.Clean(kv.Key)}: {TextSanitizer.Clean(kv.Value)}");
             if (r.ContentRoot is not null) sb.AppendLine($"   content_root: {r.ContentRoot}");
-            foreach (var f in r.Files.Where(f => f.Sha256 is not null)) sb.AppendLine($"   sha256 {r.LabelForFile(Path.GetFileName(f.Path))}: {f.Sha256}");
+            foreach (var f in r.Files.Where(f => f.Sha256 is not null)) sb.AppendLine($"   sha256 {TextSanitizer.Clean(r.LabelForFile(Path.GetFileName(f.Path)))}: {f.Sha256}");
             if (details)
             {
                 sb.AppendLine("   Top tensors by outlier ratio:");
                 foreach (var t in r.Tensors.Where(t => !t.Missing).OrderByDescending(t => Math.Max(t.OutlierRatio, t.ScaleOutlierRatio)).Take(10))
-                    sb.AppendLine($"     {Math.Max(t.OutlierRatio, t.ScaleOutlierRatio),10:N1}x  {t.Type,-8} max {t.MaxAbs.ToString("G4", CultureInfo.InvariantCulture),-10} {t.Name}");
+                    sb.AppendLine($"     {Math.Max(t.OutlierRatio, t.ScaleOutlierRatio),10:N1}x  {t.Type,-8} max {t.MaxAbs.ToString("G4", CultureInfo.InvariantCulture),-10} {TextSanitizer.Clean(t.Name)}");
             }
         }
         return sb.ToString();
@@ -61,14 +61,14 @@ public static class ReportWriter
         sb.AppendLine("| Verdict | Model | Size | Tensors | Mode |");
         sb.AppendLine("|---|---|---|---|---|");
         foreach (var r in reports)
-            sb.AppendLine($"| {VerdictWord(r.Verdict)} | {r.Label} | {Fmt.Bytes(r.TotalBytes)} | {r.Tensors.Count} | {r.Mode} |");
+            sb.AppendLine($"| {VerdictWord(r.Verdict)} | {TextSanitizer.CleanMarkdown(r.Label)} | {Fmt.Bytes(r.TotalBytes)} | {r.Tensors.Count} | {r.Mode} |");
         foreach (var r in reports)
         {
             sb.AppendLine();
-            sb.AppendLine($"## {r.FullLabel}: {VerdictWord(r.Verdict)}");
+            sb.AppendLine($"## {TextSanitizer.CleanMarkdown(r.FullLabel)}: {VerdictWord(r.Verdict)}");
             sb.AppendLine();
-            foreach (var f in r.Ordered) sb.AppendLine("- " + Line(f, r));
-            foreach (var kv in r.Info) sb.AppendLine($"- {kv.Key}: {kv.Value}");
+            foreach (var f in r.Ordered) sb.AppendLine("- " + TextSanitizer.CleanMarkdown(Line(f, r)));
+            foreach (var kv in r.Info) sb.AppendLine($"- {TextSanitizer.CleanMarkdown(kv.Key)}: {TextSanitizer.CleanMarkdown(kv.Value)}");
         }
         return sb.ToString();
     }

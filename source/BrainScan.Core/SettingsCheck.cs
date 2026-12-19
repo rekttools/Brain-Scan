@@ -143,10 +143,15 @@ internal static class SettingsCheck
             string? tensorPath = model.Health.Files.FirstOrDefault(f => string.Equals(Path.GetFileName(f.Path), t.File, StringComparison.OrdinalIgnoreCase))?.Path ?? model.Health.Files.FirstOrDefault()?.Path;
             if (!string.IsNullOrEmpty(tensorPath) && File.Exists(tensorPath))
             {
-                var defect = BinarySafety.InspectLookupTable(tensorPath, t);
-                if (defect is not null)
-                    acc.Raise(CheckStatus.Bad, defect,
+                var lut = BinarySafety.InspectLookupTableDetailed(tensorPath, t);
+                if (lut.Defect is not null)
+                    acc.Raise(CheckStatus.Bad, lut.Defect,
                         "This lookup table has an export defect (such as rounded or collapsed values). Re-export or get a clean copy.");
+                else if (lut.ReadError && lut.Note is not null)
+                    acc.Raise(CheckStatus.Warning, lut.Note,
+                        "The lookup table could not be verified. Check that the model file is complete and readable.");
+                else if (lut.Note is not null)
+                    acc.Detail(lut.Note);
             }
             if (!isRopeFreqs) continue;
             long? count = MetaNumbers.Elements(t.Dims);

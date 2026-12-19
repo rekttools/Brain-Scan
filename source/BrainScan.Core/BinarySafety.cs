@@ -32,25 +32,36 @@ internal static class BinarySafety
     public static string? InspectTrailingBytes(string path, long offset, long extraLength)
     {
         if (extraLength <= 0 || offset < 0) return null;
-        int toRead = (int)Math.Min(extraLength, 65536);
-        var buf = new byte[toRead];
+        const int windowSize = 65536;
+        const long maxZeroScan = 64L * 1024 * 1024;
+        var buf = new byte[windowSize];
         try
         {
             using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long pos = offset;
+            long endLimit = offset + Math.Min(extraLength, maxZeroScan);
+            long firstNonZero = -1;
+            while (pos < endLimit)
+            {
+                int chunk = (int)Math.Min(windowSize, endLimit - pos);
+                int n = RandomAccess.Read(h, buf.AsSpan(0, chunk), pos);
+                if (n <= 0) break;
+                int nz = buf.AsSpan(0, n).IndexOfAnyExcept((byte)0);
+                if (nz >= 0) { firstNonZero = pos + nz; break; }
+                pos += n;
+            }
+            if (firstNonZero < 0) return null;
+            long remaining = (offset + extraLength) - firstNonZero;
+            int toRead = (int)Math.Min(remaining, windowSize);
             int got = 0;
             while (got < toRead)
             {
-                int n = RandomAccess.Read(h, buf.AsSpan(got), offset + got);
+                int n = RandomAccess.Read(h, buf.AsSpan(got, toRead - got), firstNonZero + got);
                 if (n <= 0) break;
                 got += n;
             }
             if (got < 2) return null;
-            var span = buf.AsSpan(0, got);
-
-            // Skip leading zero padding before checking magic signatures
-            int nz = span.IndexOfAnyExcept((byte)0);
-            if (nz < 0) return null;
-            var payload = span[nz..];
+            var payload = buf.AsSpan(0, got);
 
             if (payload.Length >= 2 && payload[0] == (byte)'M' && payload[1] == (byte)'Z')
                 return "a Windows PE executable header (MZ) appended after the model weights";
@@ -222,11 +233,19 @@ internal static class BinarySafety
     /// or float lookup tables rounded off to integers.
     /// Returns an error message if a defect is found, or null if healthy/unreadable.
     /// </summary>
-    public static string? InspectLookupTable(string path, TensorReport tr)
+    public readonly record struct LookupTableCheckResult(string? Defect, string? Note, bool ReadError);
+
+    public static string? InspectLookupTable(string path, TensorReport tr) => InspectLookupTableDetailed(path, tr).Defect;
+
+    public static LookupTableCheckResult InspectLookupTableDetailed(string path, TensorReport tr)
     {
-        if (tr.Missing || tr.Bytes is null || tr.Bytes <= 0 || tr.Bytes > 256 * 1024) return null;
+        if (tr.Missing || tr.Bytes is null || tr.Bytes <= 0)
+            return new(null, tr.Name + " lookup table was not checked (missing or empty tensor data).", true);
+        if (tr.Bytes > 256 * 1024)
+            return new(null, tr.Name + " lookup table was not checked (exceeds 256 KB inspection limit).", false);
         long? elemCount = MetaNumbers.Elements(tr.Dims);
-        if (elemCount is null || elemCount < 4 || elemCount > 16384) return null;
+        if (elemCount is null || elemCount < 4 || elemCount > 16384)
+            return new(null, tr.Name + " lookup table was not checked (element count outside 4..16384).", false);
         int n = (int)elemCount.Value;
         int elemSize = tr.Type switch
         {
@@ -234,7 +253,10 @@ internal static class BinarySafety
             "F16" or "BF16" => 2,
             _ => 0,
         };
-        if (elemSize == 0 || tr.Bytes.Value < (long)n * elemSize) return null;
+        if (elemSize == 0)
+            return new(null, tr.Name + " lookup table was not checked (unsupported type " + tr.Type + ").", false);
+        if (tr.Bytes.Value < (long)n * elemSize)
+            return new(null, tr.Name + " lookup table was not checked (declared byte size smaller than element count).", true);
 
         try
         {
@@ -244,7 +266,7 @@ internal static class BinarySafety
             while (got < raw.Length)
             {
                 int r = RandomAccess.Read(h, raw.AsSpan(got), tr.Offset + got);
-                if (r <= 0) return null;
+                if (r <= 0) return new(null, tr.Name + " lookup table could not be read (truncated data).", true);
                 got += r;
             }
 
@@ -265,7 +287,7 @@ internal static class BinarySafety
             var distinct = new HashSet<int>();
             foreach (var v in vals)
             {
-                if (!float.IsFinite(v)) return tr.Name + " contains NaN or infinite lookup-table values.";
+                if (!float.IsFinite(v)) return new(tr.Name + " contains NaN or infinite lookup-table values.", null, false);
                 if (v <= 0f) nonPositive++;
                 if (v < min) min = v;
                 if (v > max) max = v;
@@ -274,16 +296,19 @@ internal static class BinarySafety
             }
 
             if (nonPositive > 0)
-                return tr.Name + " has " + nonPositive + " zero or negative value(s) (min " + min.ToString("G4") + "). Lookup tables for RoPE frequencies/factors must be positive.";
+                return new(tr.Name + " has " + nonPositive + " zero or negative value(s) (min " + min.ToString("G4") + "). Lookup tables for RoPE frequencies/factors must be positive.", null, false);
 
             if (n >= 8 && distinct.Count <= 2)
-                return tr.Name + " is degenerate/constant (only " + distinct.Count + " unique value(s) across " + n + " entries). This indicates a broken export.";
+                return new(tr.Name + " is degenerate/constant (only " + distinct.Count + " unique value(s) across " + n + " entries). This indicates a broken export.", null, false);
 
             // SelfForge-style export defect: a float RoPE lookup table whose fractional values were rounded off to integers
             if (n >= 8 && (max - min) >= 0.5f && exactInt == n)
-                return tr.Name + " has all " + n + " float entries rounded to exact integers (range " + min.ToString("G4") + ".." + max.ToString("G4") + "). This matches a rounded-lookup-table export defect (like the SelfForge bug) and degrades quality.";
+                return new(tr.Name + " has all " + n + " float entries rounded to exact integers (range " + min.ToString("G4") + ".." + max.ToString("G4") + "). This matches a rounded-lookup-table export defect (like the SelfForge bug) and degrades quality.", null, false);
         }
-        catch { }
-        return null;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new(null, tr.Name + " lookup table could not be read: " + ex.Message, true);
+        }
+        return new(null, null, false);
     }
 }
