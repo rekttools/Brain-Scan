@@ -127,6 +127,7 @@ public static class ModelChecker
             };
 
             TempOllamaModel? temp = null;
+            string? resolvedForRun = null;
             string? tempNote = null;
             if ((options.PromptTestsOn || options.LoadTest) && string.IsNullOrWhiteSpace(model.OllamaApiName)
                 && string.IsNullOrWhiteSpace(options.OllamaModel) && string.IsNullOrWhiteSpace(options.OllamaName))
@@ -135,7 +136,7 @@ public static class ModelChecker
                 existing ??= TempOllamaModel.FindExistingByDigest(options, health.Files.FirstOrDefault()?.Sha256);
                 if (existing is not null)
                 {
-                    options.OllamaModel = existing;
+                    resolvedForRun = existing;
                 }
                 else if (ollama is not null && process is not null)
                 {
@@ -147,14 +148,16 @@ public static class ModelChecker
                     else
                     {
                         temp = new TempOllamaModel();
-                        var created = temp.Create(scanPath, process, progress);
-                        if (created is not null) options.OllamaModel = created;
+                        var created = temp.Create(scanPath, process, progress, ct);
+                        if (created is not null) resolvedForRun = created;
                         else { tempNote = temp.Note; }
                     }
                 }
             }
+            ctx.ResolvedOllamaModel = resolvedForRun;
             try
-            {            var report = new ModelCheckReport { Health = health, Notice = string.IsNullOrWhiteSpace(ollama?.Notice) ? null : ollama.Notice };
+            {
+            var report = new ModelCheckReport { Health = health, Notice = string.IsNullOrWhiteSpace(ollama?.Notice) ? null : ollama.Notice };
             var sent = new List<OllamaGenerateRequest>();
             report.Checks.Add(SettingsCheck.Run(ctx));
             ct.ThrowIfCancellationRequested();

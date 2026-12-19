@@ -94,8 +94,8 @@ internal sealed class LiveSpinner : IDisposable
     public void Stop()
     {
         if (!_enabled) return;
-        _timer?.Dispose();
-        _resumeTimer?.Dispose();
+        DisposeTimerAndWait(_timer);
+        DisposeTimerAndWait(_resumeTimer);
         lock (_lock)
         {
             if (_stopped) return;
@@ -124,6 +124,14 @@ internal sealed class LiveSpinner : IDisposable
     }
 
     private Timer? _resumeTimer;
+
+    /// <summary>Disposes a timer and waits (bounded) for a callback that is already running to finish.</summary>
+    private static void DisposeTimerAndWait(Timer? timer)
+    {
+        if (timer is null) return;
+        using var done = new ManualResetEvent(false);
+        try { if (timer.Dispose(done)) done.WaitOne(2000); } catch (ObjectDisposedException) { }
+    }
 
     public void Dispose()
     {

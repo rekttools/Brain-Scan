@@ -123,6 +123,8 @@ internal sealed class CheckContext : IDisposable
     public bool BaseIsGuess { get; init; }
     public string? BaseNote { get; init; }
     public List<TemplateText> Templates { get; } = new();
+    /// <summary>Ollama model name resolved for this run only (an installed model matched by digest, or a temporary model). Never stored in the caller's options.</summary>
+    public string? ResolvedOllamaModel { get; set; }
 
     /// <summary>Names a model file for output: for an Ollama blob the model:tag names plus the file name, otherwise the file name.</summary>
     public string Label(string path)
@@ -201,6 +203,7 @@ internal sealed class CheckContext : IDisposable
     public string? OllamaModelName()
     {
         if (!string.IsNullOrWhiteSpace(Model.OllamaApiName)) return Model.OllamaApiName;
+        if (!string.IsNullOrWhiteSpace(ResolvedOllamaModel)) return ResolvedOllamaModel.Trim();
         if (!string.IsNullOrWhiteSpace(Options.OllamaModel)) return Options.OllamaModel.Trim();
         if (!string.IsNullOrWhiteSpace(Options.OllamaName)) return Options.OllamaName.Trim();
         return null;

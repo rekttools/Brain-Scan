@@ -32,7 +32,7 @@ public sealed class HttpHubClient : IHubClient, IDisposable
         _maxBytes = Math.Max(1024, maxResponseBytes);
         var handler = new HttpClientHandler { AllowAutoRedirect = false };
         _http = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.10");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.11");
     }
 
     public static void ValidateHubUrl(string? hubUrl)
@@ -335,12 +335,18 @@ public sealed class ProcessRunner : IProcessRunner
             };
             using var p = new Process { StartInfo = psi };
             if (!p.Start()) return new ProcessResult { Error = "not found" };
-            var outTask = p.StandardOutput.ReadToEndAsync(ct);
-            var errTask = p.StandardError.ReadToEndAsync(ct);
-            if (!p.WaitForExit(Math.Max(1, timeoutMs)))
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            var errTask = p.StandardError.ReadToEndAsync();
+            var deadline = Environment.TickCount64 + Math.Max(1, timeoutMs);
+            while (!p.WaitForExit(100))
             {
-                try { p.Kill(entireProcessTree: true); } catch (Exception) { }
-                return new ProcessResult { TimedOut = true, Error = fileName + " did not finish in time." };
+                if (ct.IsCancellationRequested || Environment.TickCount64 >= deadline)
+                {
+                    try { p.Kill(entireProcessTree: true); } catch (Exception) { }
+                    try { p.WaitForExit(5000); } catch (Exception) { }
+                    ct.ThrowIfCancellationRequested();
+                    return new ProcessResult { TimedOut = true, Error = fileName + " did not finish in time." };
+                }
             }
             p.WaitForExit();
             string text;

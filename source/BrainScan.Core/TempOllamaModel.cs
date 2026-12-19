@@ -59,7 +59,7 @@ internal sealed class TempOllamaModel
     }
 
     /// <summary>Creates the temporary model. Returns null (with Note set) when it could not be created.</summary>
-    public string? Create(string ggufPath, IProcessRunner process, IProgress<string>? progress)
+    public string? Create(string ggufPath, IProcessRunner process, IProgress<string>? progress, CancellationToken ct = default)
     {
         _process = process;
         var exe = FindOllamaExe();
@@ -70,9 +70,9 @@ internal sealed class TempOllamaModel
         }
         _ollamaExe = exe ?? "ollama";
         var full = Path.GetFullPath(ggufPath);
-        if (full.Contains('"'))
+        if (full.Contains('"') || full.Any(c => c < ' '))
         {
-            Note = "The file path contains a quote character, so no temporary Ollama model was created.";
+            Note = "The file path contains a quote or control character, so no temporary Ollama model was created.";
             return null;
         }
         var name = "brainscan-tmp-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
@@ -82,7 +82,9 @@ internal sealed class TempOllamaModel
         File.WriteAllText(modelfile, "FROM \"" + full + "\"\n");
         Name = name; // remember before creating, so cleanup removes it even if create fails halfway
         progress?.Report("Creating temporary Ollama model...");
-        var r = process.Run(_ollamaExe, "create " + name + " -f \"" + modelfile + "\"", 30 * 60 * 1000, CancellationToken.None);
+        ProcessResult r;
+        try { r = process.Run(_ollamaExe, "create " + name + " -f \"" + modelfile + "\"", 30 * 60 * 1000, ct); }
+        catch (OperationCanceledException) { Cleanup(progress); throw; }
         if (!r.Ok)
         {
             Note = "The temporary Ollama model could not be created" + (string.IsNullOrWhiteSpace(r.Error) ? "." : ": " + r.Error);
@@ -97,7 +99,7 @@ internal sealed class TempOllamaModel
         if (Name is not null && _process is not null)
         {
             progress?.Report("Unloading & cleaning up...");
-            try { _process.Run(_ollamaExe, "rm " + Name, 60 * 1000, CancellationToken.None); } catch (Exception) { }
+            try { _process.Run(_ollamaExe, "rm " + Name, 60 * 1000, new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token); } catch (Exception) { }
             Name = null;
         }
         if (_dir is not null)

@@ -74,6 +74,9 @@ public sealed class ModelCheckReport
 /// <summary>Settings for <see cref="ModelChecker.Run"/>. Network and process calls go through the interfaces.</summary>
 public sealed class CheckOptions
 {
+    /// <summary>A separate copy for one model in a folder check, so one model's run can never affect the next.</summary>
+    public CheckOptions Clone() => (CheckOptions)MemberwiseClone();
+
     public ScanOptions Scan { get; set; } = new();
     public bool Online { get; set; }
     /// <summary>Hub origin for --online. Default https://huggingface.co. Tests and mirrors pass their own.</summary>

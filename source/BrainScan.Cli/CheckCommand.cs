@@ -54,27 +54,52 @@ internal static class CheckCommand
                 try { targets = CliApp.CollectFiles(new[] { parsed.Path! }, false, true); }
                 catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
                 { spinner.Stop(); stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message)); return CliApp.ExitError; }
-                if (targets.Count == 0) { spinner.Stop(); stderr.WriteLine("error: no GGUF files found."); return CliApp.ExitError; }
+                if (targets.Count == 0)
+                {
+                    spinner.Stop();
+                    stderr.WriteLine("error: no GGUF files found.");
+                    if (parsed.Json) stdout.WriteLine("[]");
+                    return CliApp.ExitError;
+                }
             }
             else targets.Add(parsed.Path ?? "");
 
             var reports = new List<ModelCheckReport>();
+            var jsonItems = new List<string>();
+            var failures = new List<string>();
+            int worst = CliApp.ExitGood;
             try
             {
                 for (int i = 0; i < targets.Count; i++)
                 {
                     if (folder) spinner.Status("Checking model " + (i + 1) + "/" + targets.Count + ": " + Path.GetFileName(targets[i]));
-                    reports.Add(ModelChecker.Run(targets[i], options, progress, ct));
+                    try
+                    {
+                        // Each model in a folder gets its own copy of the options, so no run can affect the next one.
+                        var r = ModelChecker.Run(targets[i], folder ? options.Clone() : options, progress, ct);
+                        reports.Add(r);
+                        jsonItems.Add(CheckReportWriter.Json(r, CliApp.ToolVersion).TrimEnd());
+                        worst = Math.Max(worst, CheckReportWriter.ExitCode(r));
+                    }
+                    catch (Exception ex) when (folder && ex is not OperationCanceledException)
+                    {
+                        var msg = TextSanitizer.Clean(targets[i]) + ": " + TextSanitizer.Clean(ex.Message);
+                        failures.Add(msg);
+                        jsonItems.Add(ErrorJson(targets[i], ex.Message));
+                        worst = Math.Max(worst, CliApp.ExitError);
+                    }
                 }
             }
             finally { (progress as LineProgress)?.Finish(); spinner.Stop(); }
-            var report = reports[0];
+            foreach (var f in failures) stderr.WriteLine("error: " + f);
+            var report = reports.Count > 0 ? reports[0] : null;
+            string folderJson = "[" + string.Join("," + Environment.NewLine, jsonItems) + "]";
             foreach (var r in reports)
                 if (!string.IsNullOrWhiteSpace(r.Notice)) stderr.WriteLine(TextSanitizer.Clean(r.Notice));
             if (parsed.Json)
             {
-                if (!folder) stdout.WriteLine(CheckReportWriter.Json(report, CliApp.ToolVersion));
-                else stdout.WriteLine("[" + string.Join("," + Environment.NewLine, reports.Select(r => CheckReportWriter.Json(r, CliApp.ToolVersion).TrimEnd())) + "]");
+                if (!folder) stdout.WriteLine(CheckReportWriter.Json(report!, CliApp.ToolVersion));
+                else stdout.WriteLine(folderJson);
             }
             else foreach (var r in reports) stdout.Write(CheckReportWriter.Text(r, parsed.Details, parsed.ShowTemplate));
 
@@ -86,13 +111,13 @@ internal static class CheckCommand
                 if (problem is not null) { stderr.WriteLine("error: " + TextSanitizer.Clean(problem)); return CliApp.ExitError; }
                 bool json = parsed.Report.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
                 string body;
-                if (!folder) body = json ? CheckReportWriter.Json(report, CliApp.ToolVersion) : CheckReportWriter.Markdown(report, CliApp.ToolVersion);
-                else if (json) body = "[" + string.Join("," + Environment.NewLine, reports.Select(r => CheckReportWriter.Json(r, CliApp.ToolVersion).TrimEnd())) + "]" + Environment.NewLine;
+                if (!folder) body = json ? CheckReportWriter.Json(report!, CliApp.ToolVersion) : CheckReportWriter.Markdown(report!, CliApp.ToolVersion);
+                else if (json) body = folderJson + Environment.NewLine;
                 else body = string.Join(Environment.NewLine, reports.Select(r => CheckReportWriter.Markdown(r, CliApp.ToolVersion)));
                 File.WriteAllText(Path.GetFullPath(parsed.Report), body);
                 stderr.WriteLine("Report saved: " + TextSanitizer.Clean(parsed.Report));
             }
-            return reports.Max(r => CheckReportWriter.ExitCode(r));
+            return reports.Count == 0 && failures.Count == 0 ? CliApp.ExitError : worst;
         }
         catch (OperationCanceledException)
         {
@@ -104,6 +129,19 @@ internal static class CheckCommand
             stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message));
             return CliApp.ExitError;
         }
+    }
+
+    private static string ErrorJson(string path, string message)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new System.Text.Json.Utf8JsonWriter(ms, new System.Text.Json.JsonWriterOptions { Indented = true }))
+        {
+            w.WriteStartObject();
+            w.WriteString("path", path);
+            w.WriteString("error", TextSanitizer.Clean(message));
+            w.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
     }
 
     private sealed class Parsed
@@ -221,9 +259,9 @@ internal static class CheckCommand
         public void Report(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return;
+            if (_spinner is { Enabled: true }) { _spinner.Status(Friendly(value)); return; }
             lock (_err)
             {
-                if (_spinner is { Enabled: true }) { _spinner.Status(Friendly(value)); return; }
                 if (Tick.IsMatch(value) || value.StartsWith("Hashing ", StringComparison.Ordinal))
                 {
                     if (!_live) return;
