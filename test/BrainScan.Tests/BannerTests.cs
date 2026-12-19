@@ -1,3 +1,4 @@
+using System.Text;
 using RektTools.Banner;
 
 namespace BrainScan.Tests;
@@ -6,46 +7,69 @@ public static partial class Tests
 {
     private static string? NoEnv(string _) => null;
 
-    public static void Banner_TrueColorHasBrandColorsAndTwoEvenLines()
+    private const string OfficialBrailleBanner = @"C:\Projects\Official Branding\rekt.tools\Logo\CLI\rekt_cli_v3_braille.txt";
+
+    private static readonly BannerColor[] AllModes = { BannerColor.TrueColor, BannerColor.Ansi16, BannerColor.Ansi256, BannerColor.Mono };
+
+    private static string[] BannerLines(BannerColor mode, string? version = "brainscan 0.2.3", string name = "brain scan")
+        => RektBanner.Render(name, version, mode).Split('\n');
+
+    public static void Banner_IsTheOfficial15LineBrailleBanner()
     {
-        var s = RektBanner.Render("brain scan", "brainscan 0.2.2", BannerColor.TrueColor);
-        True(s.Contains("38;2;255;255;255", StringComparison.Ordinal), "white skull");
-        True(s.Contains("38;2;0;250;67", StringComparison.Ordinal), "v3 green #00FA43");
-        True(s.Contains("38;2;252;28;36", StringComparison.Ordinal), "v3 red #FC1C24");
-        True(s.Contains("38;2;230;184;76", StringComparison.Ordinal), "gold >_ #E6B84C");
-        True(s.Contains("38;2;212;175;55", StringComparison.Ordinal), "gold dot #D4AF37");
-        True(s.Contains("brainscan 0.2.2", StringComparison.Ordinal), "version line included");
-        var lines = s.Split('\n');
-        Eq(10, lines.Length, "9 compact v3 mohawk skull rows + trailing newline");
+        Eq(15, RektBanner.BrailleBanner.Length, "15 banner lines");
+        foreach (var mode in AllModes)
+        {
+            var rows = BannerLines(mode);
+            for (int i = 0; i < 15; i++)
+                Eq(RektBanner.BrailleBanner[i], rows[i], mode + " row " + (i + 1) + " is the official Braille line");
+            foreach (var line in rows.Take(15))
+            {
+                True(line.Length <= 80, mode + " line fits in 80 columns");
+                True(line.All(c => c >= '\u2800' && c <= '\u28FF'), mode + " line is only Unicode Braille (U+2800..U+28FF)");
+            }
+            True(rows.Take(15).Any(l => l.Contains('\u28FF')), mode + " has full Braille cells");
+        }
+        if (File.Exists(OfficialBrailleBanner))
+        {
+            var official = File.ReadAllText(OfficialBrailleBanner, new UTF8Encoding(false)).Replace("\r\n", "\n");
+            Eq(official, string.Join("\n", RektBanner.BrailleBanner) + "\n", "built-in banner matches the official file byte for byte");
+        }
     }
 
-    public static void Banner_MonoHasNoEscapesAndSameShape()
+    public static void Banner_IsMonochromeWithNoAnsiInAnyMode()
     {
-        var mono = RektBanner.Render("brain scan", null, BannerColor.Mono);
+        var mono = RektBanner.Render("brain scan", "brainscan 0.2.3", BannerColor.Mono);
         True(!mono.Contains('\u001b'), "no escape codes in mono");
-        True(mono.Contains('\u2588'), "blocks drawn");
-        True(mono.Contains(">_ brain scan", StringComparison.Ordinal), "tool name in mono");
-        True(mono.Contains("rekt.tools  CLI", StringComparison.Ordinal), "rekt.tools CLI in mono");
-        var c16 = RektBanner.Render("brain scan", null, BannerColor.Ansi16);
-        True(c16.Contains("91m", StringComparison.Ordinal) && c16.Contains("92m", StringComparison.Ordinal), "16-color codes");
-        var c256 = RektBanner.Render("brain scan", null, BannerColor.Ansi256);
-        True(c256.Contains("38;5;231", StringComparison.Ordinal) && c256.Contains("38;5;47", StringComparison.Ordinal), "256-color codes");
-        Eq(c16.Split('\n').Length, mono.Split('\n').Length, "same row count");
-        Eq(c256.Split('\n').Length, mono.Split('\n').Length, "same row count 256");
+        foreach (var mode in AllModes)
+        {
+            var s = RektBanner.Render("brain scan", "brainscan 0.2.3", mode);
+            True(!s.Contains('\u001b'), mode + " has no ANSI escape codes");
+            Eq(mono, s, mode + " renders the same monochrome banner");
+        }
+        True(!mono.Contains('\u2588') && !mono.Contains('\u2580') && !mono.Contains('\u2584'), "old block-drawing skull is gone");
     }
 
-    public static void Banner_BothWordmarkLinesUseTheSameLetterSize()
+    public static void Banner_ToolNameAndVersionSitBelowTheBanner()
     {
-        var mono = RektBanner.Render("brain scan", "brainscan 0.2.2", BannerColor.Mono).Split('\n');
-        Eq(10, mono.Length, "9 art rows + trailing newline");
-        True(mono[3].Contains(">_ brain scan", StringComparison.Ordinal), "tool name right of skull");
-        True(mono[4].Contains("rekt.tools  CLI", StringComparison.Ordinal), "rekt.tools right of skull");
-        True(mono[6].Contains("brainscan 0.2.2", StringComparison.Ordinal), "version right of skull");
+        foreach (var mode in AllModes)
+        {
+            var rows = BannerLines(mode);
+            Eq(19, rows.Length, mode + ": 15 banner lines + blank line + tool name + version line + trailing newline");
+            Eq("", rows[15], mode + " blank line under the banner");
+            Eq("brain scan", rows[16], mode + " tool name below the banner");
+            Eq("brainscan 0.2.3", rows[17], mode + " version line below the tool name");
+            Eq("", rows[18], mode + " trailing newline");
+            var all = string.Join("\n", rows);
+            True(!all.Contains("LOCAL TOOLS", StringComparison.Ordinal), mode + " no old tagline");
+            True(!all.Contains("YOUR MACHINE", StringComparison.Ordinal), mode + " no old tagline");
+        }
+        var noVersion = BannerLines(BannerColor.Mono, null);
+        Eq(18, noVersion.Length, "no version: 15 banner lines + blank + tool name + trailing newline");
+        Eq("brain scan", noVersion[16], "tool name is last without a version line");
         foreach (var name in new[] { "rekt-terminal", "a", "zim viewer 2" })
         {
-            var rendered = RektBanner.Render(name, null, BannerColor.Mono);
-            var rows = rendered.Split('\n');
-            Eq(10, rows.Length, name + " is 9 rows + trailing newline");
+            var rows = BannerLines(BannerColor.Mono, null, name);
+            Eq(name, rows[16], name + " shown below the banner");
             True(rows.Max(r => r.Length) <= 80, name + " fits in 80 columns");
         }
     }

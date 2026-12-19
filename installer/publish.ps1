@@ -2,7 +2,7 @@
 # Usage (from the repo root):  powershell -ExecutionPolicy Bypass -File installer\publish.ps1
 # Output: releases\<version>\<rid>\brainscan[.exe], releases\<version>\terminal-profile\ (VT323 Windows Terminal profile
 #         with install.ps1 / uninstall.ps1), LICENSE, THIRD-PARTY-NOTICES.md and releases\<version>\SHA256SUMS.txt
-param([string]$Version = "0.2.2")
+param([string]$Version = "0.2.3")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $env:NUGET_PACKAGES = Join-Path $root "source\packages-cache"

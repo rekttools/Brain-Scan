@@ -7,11 +7,10 @@ namespace RektTools.Banner;
 public enum BannerColor { TrueColor, Ansi16, Ansi256, Mono }
 
 /// <summary>
-/// The official rekt.tools CLI startup banner (v3 mohawk skull pack, Dec 17, 2026):
-/// 9-line compact octagonal skull with red/green/red 3-candle mohawk, red X left eye (#FC1C24),
-/// green > right eye (#00FA43), and two tooth splits, paired with the official compact lockup
-/// (>_ tool name, rekt.tools CLI, version / LOCAL TOOLS · YOUR MACHINE).
-/// Supports 24-bit TrueColor, 16-color/256-color ANSI fallbacks, and plain Mono (NO_COLOR).
+/// The official rekt.tools CLI startup banner, locked in by Jus on 2026-12-18:
+/// Official Branding\rekt.tools\Logo\CLI\rekt_cli_v3_braille.txt, the 15-line monochrome Unicode
+/// Braille banner (v3 three-candle mohawk skull + REKT.TOOLS braille wordmark), followed by the
+/// tool name and the version line. The banner is monochrome in every color mode, with no ANSI codes.
 /// </summary>
 public static class RektBanner
 {
@@ -23,29 +22,26 @@ public static class RektBanner
     public const string Muted = "8B95A7";
 
     /// <summary>
-    /// Hand-cleaned 9-row (16x18 px) v3 mohawk skull from Official Branding\rekt.tools\Logo\CLI\rekt_cli_v3_compact_banner.txt.
-    /// W = #FFFFFF, R = #FC1C24 (mohawk sides + left X eye), G = #00FA43 (mohawk center + right > eye), . = background.
+    /// Exact copy of rekt_cli_v3_braille.txt (15 lines, 80 columns max), written as Unicode escapes
+    /// so the Braille characters (U+2800..U+28FF) survive any source-file encoding.
     /// </summary>
-    private static readonly string[] Skull =
+    public static readonly string[] BrailleBanner =
     {
-        ".......GG.......",
-        ".....R.GG.R.....",
-        ".....RRGGRR.....",
-        "...WWWWWWWWWW...",
-        "..WWWWWWWWWWWW..",
-        ".WWWWWWWWWWWWWW.",
-        "WWWWWWWWWWWWWWWW",
-        "WWWWWWWWWWWWWWWW",
-        "WWRWWRWWWGGWWWWW",
-        "WWRRRRWWWWGGGWWW",
-        "WWWRRWWWWWWGGGWW",
-        "WWRRRRWWWGGGWWWW",
-        "WWRWWRWWWGGWWWWW",
-        ".WWWWWWWWWWWWWW.",
-        "..WWWWWWWWWWWW..",
-        "...WWWWWWWWWW...",
-        "...WWW.WW.WWW...",
-        "....WW.WW.WW....",
+        "\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u28FF\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2800",
+        "\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u28B0\u2800\u2800\u28FF\u28FF\u28FF\u2800\u2800\u2846\u2800\u2800\u2800\u2800\u2800\u2800\u2800",
+        "\u2800\u2800\u2800\u2800\u2880\u28C0\u28F8\u28FF\u28FF\u28C0\u28FF\u28FF\u28FF\u28C0\u28FF\u28FF\u28C7\u28C0\u2840\u2800\u2800\u2800\u2800",
+        "\u2800\u2800\u2880\u28F4\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28E6\u2840\u2800\u2800",
+        "\u2880\u28F4\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28E6\u2840\u2800\u2800\u28FF\u28FF\u28FF\u28FF\u28E4\u2800\u28FF\u28FF\u28FF\u28FF\u28FF\u2800\u28FF\u28FF\u28A0\u28FF\u285F\u2800\u28FF\u28FF\u28FF\u28FF\u28FF\u2800\u2800\u2800\u2800\u28FF\u28FF\u28FF\u28FF\u28FF\u2800\u28E4\u28FF\u28FF\u28FF\u28E4\u2800\u28E4\u28FF\u28FF\u28FF\u28E4\u2800\u28FF\u28FF\u2800\u2800\u2800\u28E4\u28FF\u28FF\u28FF\u28FF",
+        "\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u2800\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u2800\u2800\u2800\u28FF\u28FF\u28FC\u28FF\u2801\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u2800\u2800\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u2800\u2800\u28FF\u28FF\u2800\u2800\u2800",
+        "\u28FF\u28FF\u28FF\u28DF\u2819\u28BF\u28FF\u287F\u280B\u28FB\u28FF\u28FF\u28FF\u28E7\u2849\u281B\u283F\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u2800\u2800\u28FF\u28FF\u28E4\u28FF\u283F\u2800\u28FF\u28FF\u28E4\u28E4\u2800\u2800\u28FF\u28FF\u28FF\u284F\u2800\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u2800\u2800\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u2800\u2800\u28FF\u28FF\u28E4\u28E4\u2800",
+        "\u28FF\u28FF\u28FF\u28FF\u28F7\u2844\u2809\u28A0\u28FE\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28F7\u28E6\u284C\u2819\u28BB\u28FF\u28FF\u28FF\u2800\u2800\u28FF\u28FF\u28FF\u28DF\u2800\u2800\u28FF\u28FF\u281B\u281B\u2800\u2800\u28FF\u28FF\u28BB\u28F7\u2800\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u2800\u2800\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u2800\u2800\u2800\u281B\u281B\u28FF\u28FF",
+        "\u28FF\u28FF\u28FF\u287F\u280B\u28E0\u28F6\u28C4\u2819\u28BF\u28FF\u28FF\u28FF\u28FF\u281F\u280B\u28C1\u28F4\u28FE\u28FF\u28FF\u28FF\u28FF\u2800\u2800\u28FF\u28FF\u28BB\u28FF\u2840\u2800\u28FF\u28FF\u2800\u2800\u2800\u2800\u28FF\u28FF\u28B8\u28FF\u2846\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u28C0\u28C0\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u2800\u2800\u2800\u2800\u2800\u28FF\u28FF",
+        "\u28FF\u28FF\u28FF\u28FF\u28FE\u28FF\u28FF\u28FF\u28F7\u28FF\u28FF\u28FF\u28FF\u28E7\u28F6\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u2800\u2800\u28FF\u28FF\u2818\u28FF\u28E7\u2800\u28FF\u28FF\u28FF\u28FF\u28FF\u2800\u28FF\u28FF\u2800\u28FF\u28F7\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u28FF\u28FF\u2800\u2800\u28B8\u28FF\u2847\u2800\u2800\u281B\u28FF\u28FF\u28FF\u281B\u2800\u281B\u28FF\u28FF\u28FF\u281B\u2800\u28FF\u28FF\u28FF\u28FF\u2800\u28FF\u28FF\u28FF\u28FF\u281B",
+        "\u2819\u28BF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u287F\u280B",
+        "\u2800\u2800\u2819\u28BF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u287F\u280B\u2800\u2800",
+        "\u2800\u2800\u2800\u2800\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u28FF\u2800\u2800\u2800\u2800",
+        "\u2800\u2800\u2800\u2800\u28BF\u28FF\u28FF\u28FF\u2847\u28B8\u28FF\u28FF\u28FF\u2847\u28B8\u28FF\u28FF\u28FF\u287F\u2800\u2800\u2800\u2800",
+        "\u2800\u2800\u2800\u2800\u2800\u2819\u28BF\u28FF\u2847\u28B8\u28FF\u28FF\u28FF\u2847\u28B8\u28FF\u287F\u280B\u2800\u2800\u2800\u2800\u2800",
     };
 
     /// <summary>Decides whether to show the banner and in what color mode. Null means do not show it.</summary>
@@ -84,148 +80,28 @@ public static class RektBanner
         catch { return false; }
     }
 
-    /// <summary>Renders the 9-line v3 mohawk skull compact startup banner, ending with a newline.</summary>
+    /// <summary>
+    /// Renders the 15-line Braille banner, then the tool name and (when given) the version line below it,
+    /// each ending with a newline. The official banner is monochrome, so <paramref name="color"/> does not change it.
+    /// </summary>
     public static string Render(string toolName, string? versionLine, BannerColor color)
     {
+        _ = color;
         var sb = new StringBuilder();
-        string name = string.IsNullOrWhiteSpace(toolName) ? "rekt.tools" : toolName.Trim();
-        string subtitle = string.IsNullOrWhiteSpace(versionLine) ? "LOCAL TOOLS \u00B7 YOUR MACHINE" : versionLine.Trim();
-
-        for (int row = 0; row < 9; row++)
+        foreach (var line in BrailleBanner)
         {
-            int y = row * 2;
-            RenderSkullRow(sb, Skull[y], Skull[y + 1], color);
-
-            if (row == 3)
-            {
-                sb.Append("   ");
-                AppendText(sb, color, ">_ ", 'B', bold: true);
-                AppendText(sb, color, name.ToLowerInvariant(), 'W', bold: true);
-            }
-            else if (row == 4)
-            {
-                sb.Append("   ");
-                AppendText(sb, color, "rekt", 'R');
-                AppendText(sb, color, ".", 'D');
-                AppendText(sb, color, "tools", 'G');
-                AppendText(sb, color, "  CLI", 'M');
-            }
-            else if (row == 6)
-            {
-                sb.Append("   ");
-                AppendText(sb, color, subtitle, 'M');
-            }
-
+            sb.Append(line);
             sb.Append('\n');
         }
-
+        sb.Append('\n');
+        sb.Append(string.IsNullOrWhiteSpace(toolName) ? "rekt.tools" : toolName.Trim());
+        sb.Append('\n');
+        if (!string.IsNullOrWhiteSpace(versionLine))
+        {
+            sb.Append(versionLine.Trim());
+            sb.Append('\n');
+        }
         return sb.ToString();
-    }
-
-    private static void RenderSkullRow(StringBuilder sb, string top, string bot, BannerColor color)
-    {
-        char lastFg = '.', lastBg = '.';
-        for (int x = 0; x < top.Length; x++)
-        {
-            char hi = top[x], lo = bot[x];
-            if (hi == '.' && lo == '.')
-            {
-                if (color != BannerColor.Mono && (lastFg != '.' || lastBg != '.'))
-                {
-                    sb.Append("\x1b[0m");
-                    lastFg = '.';
-                    lastBg = '.';
-                }
-                sb.Append(' ');
-            }
-            else if (hi == lo)
-            {
-                Emit(sb, color, hi, '.', ref lastFg, ref lastBg);
-                sb.Append('\u2588');
-            }
-            else if (lo == '.')
-            {
-                Emit(sb, color, hi, '.', ref lastFg, ref lastBg);
-                sb.Append('\u2580');
-            }
-            else if (hi == '.')
-            {
-                Emit(sb, color, lo, '.', ref lastFg, ref lastBg);
-                sb.Append('\u2584');
-            }
-            else
-            {
-                Emit(sb, color, hi, lo, ref lastFg, ref lastBg);
-                sb.Append('\u2580');
-            }
-        }
-        if (color != BannerColor.Mono && (lastFg != '.' || lastBg != '.'))
-            sb.Append("\x1b[0m");
-    }
-
-    private static void AppendText(StringBuilder sb, BannerColor mode, string text, char colorCode, bool bold = false)
-    {
-        if (mode == BannerColor.Mono)
-        {
-            sb.Append(text);
-            return;
-        }
-        if (bold) sb.Append("\x1b[1m");
-        sb.Append(Ansi(mode, colorCode, isBg: false));
-        sb.Append(text);
-        sb.Append("\x1b[0m");
-    }
-
-    private static void Emit(StringBuilder sb, BannerColor mode, char fg, char bg, ref char lastFg, ref char lastBg)
-    {
-        if (mode == BannerColor.Mono) return;
-        if (fg == lastFg && bg == lastBg) return;
-        if (bg == '.' && lastBg != '.') { sb.Append("\x1b[0m"); lastFg = '.'; lastBg = '.'; }
-        if (fg != lastFg) sb.Append(Ansi(mode, fg, isBg: false));
-        if (bg != '.' && bg != lastBg) sb.Append(Ansi(mode, bg, isBg: true));
-        lastFg = fg;
-        lastBg = bg;
-    }
-
-    private static string Ansi(BannerColor mode, char c, bool isBg)
-    {
-        if (mode == BannerColor.Ansi16)
-        {
-            int fgCode = c switch
-            {
-                'G' => 92,
-                'R' => 91,
-                'B' => 93,
-                'D' => 33,
-                'M' => 90,
-                _ => 97,
-            };
-            int code = isBg ? fgCode + 10 : fgCode;
-            return $"\x1b[{code}m";
-        }
-        int p = isBg ? 48 : 38;
-        if (mode == BannerColor.Ansi256)
-        {
-            int code = c switch
-            {
-                'G' => 47,
-                'R' => 196,
-                'B' => 179,
-                'D' => 178,
-                'M' => 103,
-                _ => 231,
-            };
-            return $"\x1b[{p};5;{code}m";
-        }
-        return c switch
-        {
-            'G' => $"\x1b[{p};2;0;250;67m",
-            'R' => $"\x1b[{p};2;252;28;36m",
-            'B' => $"\x1b[{p};2;230;184;76m",
-            'D' => $"\x1b[{p};2;212;175;55m",
-            'M' => $"\x1b[{p};2;139;149;167m",
-            _ => $"\x1b[{p};2;255;255;255m",
-        };
     }
 
     private static bool TryEnableWindowsVt()
