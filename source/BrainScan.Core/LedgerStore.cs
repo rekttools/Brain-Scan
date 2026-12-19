@@ -1,8 +1,14 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace BrainScan.Core;
 
-/// <summary>Local hash ledger. Writes are a temp file in the same folder, then a replace.</summary>
+/// <summary>
+/// Local hash ledger. Writes are a temp file in the same folder, then a replace.
+/// The file never stores full local paths: each entry keeps a one-way path id ("id:" + SHA-256 of the
+/// normalized full path) so the same file is still recognised on the next check, plus the file name.
+/// </summary>
 internal static class LedgerStore
 {
     internal sealed class Entry
@@ -93,7 +99,7 @@ internal static class LedgerStore
             foreach (var e in entries)
             {
                 w.WriteStartObject();
-                w.WriteString("path", e.Path);
+                w.WriteString("path", StoredPathId(e.Path));
                 w.WriteString("file_name", e.FileName);
                 if (e.ModelNames.Count > 0)
                 {
@@ -115,11 +121,29 @@ internal static class LedgerStore
         else File.Move(tmp, path);
     }
 
-    public static bool SamePath(string a, string b)
+    private const string PathIdPrefix = "id:";
+
+    /// <summary>True when two ledger paths (stored ids, older full paths, or real paths) name the same file.</summary>
+    public static bool SamePath(string a, string b) => string.Equals(StoredPathId(a), StoredPathId(b), StringComparison.Ordinal);
+
+    /// <summary>
+    /// The value written to the ledger: "id:" plus the SHA-256 of the normalized full path.
+    /// A stored id is returned unchanged. Older ledgers that stored full paths still match,
+    /// and are rewritten with ids the next time the ledger is saved.
+    /// </summary>
+    internal static string StoredPathId(string path)
     {
-        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), cmp);
+        if (IsPathId(path)) return path.ToLowerInvariant();
+        string full;
+        try { full = Path.GetFullPath(path); } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { full = path; }
+        full = Path.TrimEndingDirectorySeparator(full);
+        if (OperatingSystem.IsWindows()) full = full.ToUpperInvariant();
+        return PathIdPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(full))).ToLowerInvariant();
     }
+
+    private static bool IsPathId(string s) =>
+        s.Length == PathIdPrefix.Length + 64 && s.StartsWith(PathIdPrefix, StringComparison.Ordinal)
+        && s.AsSpan(PathIdPrefix.Length).ToString().All(Uri.IsHexDigit);
 
     private static string Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";

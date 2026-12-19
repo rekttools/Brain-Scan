@@ -134,7 +134,8 @@ public static class HealthScanner
         foreach (var k in g.NullByteTensorNames.Distinct(StringComparer.Ordinal))
             report.Add(Severity.Bad, "null-byte-tensor", $"Tensor name '{k}' contains a null byte (\\0), which can truncate C strings in native loaders.", file: name);
         foreach (var k in g.ControlCharTensorNames.Distinct(StringComparer.Ordinal))
-            report.Add(Severity.Warning, "control-char-tensor", $"Tensor name '{k}' contains unexpected control or hidden characters.", file: name);        foreach (var k in g.OversizedMetadataKeys.Distinct(StringComparer.Ordinal))
+            report.Add(Severity.Warning, "control-char-tensor", $"Tensor name '{k}' contains unexpected control or hidden characters.", file: name);
+        foreach (var k in g.OversizedMetadataKeys.Distinct(StringComparer.Ordinal))
             report.Add(Severity.Warning, "oversized-metadata", $"Metadata entry '{k}' is unusually large (possible parser DoS or hidden data).", file: name);
         if (g.Tensors.Count == 0)
             report.Add(Severity.Warning, "no-tensors", "This file has no weights in it (vocab-only or damaged).", file: name);

@@ -664,7 +664,7 @@ public static partial class Tests
         Eq(3, code, "refused"); True(err.Contains("model folder"), err);
         True(!File.Exists(Path.Combine(dir, "report.md")), "not written");
         Eq(3, Cli("--manifest", p, p).Code, "refuse overwrite model");
-        var rep = Path.Combine(outDir, "report.md"); if (File.Exists(rep)) File.WriteAllText(rep, "");
+        var rep = Path.Combine(outDir, "report.md"); if (File.Exists(rep)) File.WriteAllText(rep, "# Brain Scan report");
         Eq(0, Cli("--force", "--report", rep, p).Code, "elsewhere ok");
         True(File.ReadAllText(rep).Contains("GOOD"), "report content");
         Eq(3, Cli("--report", rep, p).Code, "no silent overwrite");

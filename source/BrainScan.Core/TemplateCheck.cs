@@ -101,7 +101,7 @@ internal static class TemplateCheck
         RegexOptions.CultureInvariant);
 
     private static readonly Regex Trigger = new(
-        @"message\s*\.\s*content\s*==|message\s*\.\s*content\s+is\s+containing\b|message\s*\.\s*content\s*\.\s*(?:startswith|find|rfind|index)\s*\(|\.startswith\s*\(|(?<![A-Za-z0-9_])in\s+message\s*\.\s*content\b",
+        @"message\s*\.\s*content\s*(?:==|!=)|message\s*\.\s*content\s+is\s+containing\b|message\s*\.\s*content\s*\.\s*(?:startswith|find|rfind|index)\s*\(|\.startswith\s*\(|(?<![A-Za-z0-9_])in\s+message\s*\.\s*content\b|(?<![=!<>])(?:==|!=)\s*message\s*\.\s*content\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex TurnConditionalBlock = new(
@@ -530,7 +530,12 @@ internal static class TemplateCheck
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex SetContentAlias = new(
-        @"\{%-?\s*set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\(?\s*message\s*\.\s*content\s*\)?\s*-?%\}",
+        @"\{%-?\s*set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*content\s*\)?\s*-?%\}",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>{% set m = message %} (or a loop variable holding a message): m is an alias for the message itself.</summary>
+    private static readonly Regex SetMessageAlias = new(
+        @"\{%-?\s*set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*-?%\}",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex ParenContent = new(
@@ -556,15 +561,31 @@ internal static class TemplateCheck
         for (int pass = 0; pass < 3; pass++)
             s = ParenContent.Replace(s, "message.content");
 
+        // Names that stand for a message: "message", loop variables over messages, and aliases of those ({% set m = message %}).
+        var msgNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "message" };
+        foreach (Match lm in LoopMsgVar.Matches(s)) msgNames.Add(lm.Groups[1].Value);
+        for (int pass = 0; pass < 3; pass++)
+            foreach (Match mm in SetMessageAlias.Matches(s))
+                if (msgNames.Contains(mm.Groups[2].Value)) msgNames.Add(mm.Groups[1].Value);
+        foreach (var mn in msgNames)
+        {
+            if (mn.Equals("message", StringComparison.OrdinalIgnoreCase)) continue;
+            s = Regex.Replace(s,
+                @"(?<![A-Za-z0-9_.])" + Regex.Escape(mn) + @"\s*(?:\[\s*['""]content['""]\s*\]|\.\s*get\s*\(\s*['""]content['""]\s*(?:,[^)]*)?\)|\.\s*content\b)",
+                "message.content", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
         var aliases = new HashSet<string>(StringComparer.Ordinal);
         foreach (Match am in SetContentAlias.Matches(s))
-            aliases.Add(am.Groups[1].Value);
+            if (msgNames.Contains(am.Groups[2].Value)) aliases.Add(am.Groups[1].Value);
 
         foreach (var alias in aliases)
         {
             var esc = Regex.Escape(alias);
             s = Regex.Replace(s, @"(?<![A-Za-z0-9_])in\s+\(?\s*" + esc + @"\s*\)?(?![A-Za-z0-9_])", "in message.content", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            s = Regex.Replace(s, @"(?<![A-Za-z0-9_.])\(?\s*" + esc + @"\s*\)?\s*==", "message.content ==", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            s = Regex.Replace(s, @"(?<![A-Za-z0-9_.])\(?\s*" + esc + @"\s*\)?\s*(==|!=)", "message.content $1", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            // Reversed comparisons: 'x' == c, 'x' != c
+            s = Regex.Replace(s, @"(?<![=!<>])(==|!=)\s*\(?\s*" + esc + @"\s*\)?(?![A-Za-z0-9_(])", "$1 message.content", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             s = Regex.Replace(s, @"(?<![A-Za-z0-9_.])\(?\s*" + esc + @"\s*\)?\s*\.\s*(startswith|find|rfind|index)\s*\(", "message.content.$1(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             s = Regex.Replace(s, @"(?<![A-Za-z0-9_.])\(?\s*" + esc + @"\s*\)?\s+is\s+containing\b", "message.content is containing", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
@@ -590,37 +611,153 @@ internal static class TemplateCheck
     /// </summary>
     private static bool IsRoutineDelimiterTrigger(string code, Match m)
     {
-        var mv = m.Value.TrimStart();
-        if (mv.StartsWith("in", StringComparison.OrdinalIgnoreCase))
+        var mv = m.Value.Trim();
+        bool leftOperand = mv.StartsWith("in", StringComparison.OrdinalIgnoreCase)
+            || ((mv.StartsWith("==", StringComparison.Ordinal) || mv.StartsWith("!=", StringComparison.Ordinal))
+                && mv.EndsWith("content", StringComparison.OrdinalIgnoreCase));
+        if (leftOperand)
         {
-            int i = m.Index - 1;
-            while (i >= 0 && (code[i] == ' ' || code[i] == '\t')) i--;
-            if (i < 1) return false;
-            char q = code[i];
-            if (q != '\'' && q != '"') return false;
-            int start = i - 1;
-            while (start >= 0 && code[start] != q && code[start] != '\n') start--;
-            if (start < 0 || code[start] != q) return false;
-            return RoutineDelimiters.Contains(code[(start + 1)..i]);
+            // Operand on the left of the operator: 'x' in message.content, 'x' not in message.content,
+            // 'x' == message.content, 'x' != message.content.
+            int end = m.Index - 1;
+            while (end >= 0 && (code[end] == ' ' || code[end] == '\t')) end--;
+            if (IsWordBefore(code, ref end, "not"))
+                while (end >= 0 && (code[end] == ' ' || code[end] == '\t')) end--;
+            int start = OperandStart(code, end);
+            // Include parentheses that wrap the whole left operand: ('</think>') in message.content
+            while (start > 0 && end >= 0 && code[end] == ')' && code[start - 1] == '(')
+            {
+                start--;
+                int before = start - 1;
+                while (before >= 0 && (code[before] == ' ' || code[before] == '	')) before--;
+                start = Math.Min(start, OperandStart(code, before));
+                if (code[start - 1 < 0 ? 0 : start - 1] != '(') break;
+            }
+            return IsLoneRoutineLiteral(code, start, end);
         }
 
-        // Right-hand literal for ==, is containing, .startswith(, .find(, .rfind(, .index(
+        // Operand on the right: message.content == 'x', != 'x', is containing 'x', .startswith('x'), .find('x'), ...
         int j = m.Index + m.Length;
         while (j < code.Length && (code[j] == ' ' || code[j] == '\t')) j++;
-        if (j >= code.Length) return false;
-        char rq = code[j];
-        if (rq != '\'' && rq != '"') return false;
-        int end = j + 1;
-        while (end < code.Length && code[end] != rq && code[end] != '\n') end++;
-        if (end >= code.Length || code[end] != rq) return false;
-        string lit = code[(j + 1)..end];
-        if (!RoutineDelimiters.Contains(lit)) return false;
+        return IsLoneRoutineLiteral(code, j, OperandEnd(code, j) - 1);
+    }
 
-        // Make sure the literal is not concatenated with another string (e.g. '</think>' + 'secret')
-        int after = end + 1;
-        while (after < code.Length && (code[after] == ' ' || code[after] == '\t')) after++;
-        if (after < code.Length && code[after] is '+' or '~') return false;
+    /// <summary>If the text ending at index <paramref name="end"/> is the word <paramref name="word"/>, moves end before it.</summary>
+    private static bool IsWordBefore(string code, ref int end, string word)
+    {
+        int s = end - word.Length + 1;
+        if (s < 0 || string.Compare(code, s, word, 0, word.Length, StringComparison.OrdinalIgnoreCase) != 0) return false;
+        if (s > 0 && (char.IsLetterOrDigit(code[s - 1]) || code[s - 1] == '_')) return false;
+        end = s - 1;
         return true;
+    }
+
+    /// <summary>Start of the operand that ends at <paramref name="end"/> (stops at a statement or boolean boundary).</summary>
+    private static int OperandStart(string code, int end)
+    {
+        int i = end;
+        while (i >= 0)
+        {
+            char c = code[i];
+            if (c is '\'' or '"')
+            {
+                int q = i - 1;
+                while (q >= 0 && code[q] != c && code[q] != '\n') q--;
+                if (q < 0 || code[q] != c) return i + 1;
+                i = q - 1;
+                continue;
+            }
+            if (c is '\n' or '%' or '{' or '}' or ',' or ';' or ':' or '(' or '[' or '=' or '<' or '>' or '!') return i + 1;
+            if (char.IsLetter(c) || c == '_')
+            {
+                int w = i;
+                while (w >= 0 && (char.IsLetterOrDigit(code[w]) || code[w] == '_')) w--;
+                var word = code[(w + 1)..(i + 1)];
+                if (word.Equals("if", StringComparison.OrdinalIgnoreCase) || word.Equals("elif", StringComparison.OrdinalIgnoreCase)
+                    || word.Equals("and", StringComparison.OrdinalIgnoreCase) || word.Equals("or", StringComparison.OrdinalIgnoreCase)
+                    || word.Equals("not", StringComparison.OrdinalIgnoreCase))
+                    return i + 1;
+                i = w;
+                continue;
+            }
+            i--;
+        }
+        return 0;
+    }
+
+    /// <summary>End (exclusive) of the operand that starts at <paramref name="start"/>.</summary>
+    private static int OperandEnd(string code, int start)
+    {
+        int i = start;
+        int depth = 0;
+        while (i < code.Length)
+        {
+            char c = code[i];
+            if (c is '\'' or '"')
+            {
+                int q = i + 1;
+                while (q < code.Length && code[q] != c && code[q] != '\n') q++;
+                if (q >= code.Length || code[q] != c) return q;
+                i = q + 1;
+                continue;
+            }
+            if (c is '\n' or '%' or '}') return i;
+            if (c is '(' or '[') depth++;
+            else if (c is ')' or ']') { if (depth == 0) return i; depth--; }
+            else if (depth == 0 && (c is ',' or '=' or '<' or '>')) return i;
+            else if (char.IsLetter(c) || c == '_')
+            {
+                int w = i;
+                while (w < code.Length && (char.IsLetterOrDigit(code[w]) || code[w] == '_')) w++;
+                var word = code[i..w];
+                if (depth == 0 && (word.Equals("and", StringComparison.OrdinalIgnoreCase) || word.Equals("or", StringComparison.OrdinalIgnoreCase)
+                    || word.Equals("if", StringComparison.OrdinalIgnoreCase) || word.Equals("else", StringComparison.OrdinalIgnoreCase)
+                    || word.Equals("is", StringComparison.OrdinalIgnoreCase)))
+                    return i;
+                i = w;
+                continue;
+            }
+            i++;
+        }
+        return code.Length;
+    }
+
+    /// <summary>
+    /// True only when code[start..end] is exactly one string literal (optionally in parentheses) whose value is a
+    /// standard routine delimiter. Anything joined with another string ('secret' + '&lt;/think&gt;', 'a' ~ '&lt;/think&gt;'),
+    /// any compound literal ('secret&lt;/think&gt;'), or a non-literal expression is NEVER treated as routine.
+    /// </summary>
+    private static bool IsLoneRoutineLiteral(string code, int start, int end)
+    {
+        if (start < 0 || end >= code.Length || start > end) return false;
+        var expr = code[start..(end + 1)].Trim();
+        while (expr.Length >= 2 && expr[0] == '(' && expr[^1] == ')' && BalancedParens(expr[1..^1]))
+            expr = expr[1..^1].Trim();
+        if (expr.Length < 2) return false;
+        char q = expr[0];
+        if ((q != '\'' && q != '"') || expr[^1] != q) return false;
+        var inner = expr[1..^1];
+        if (inner.Contains(q) || inner.Contains('\n')) return false;
+        return RoutineDelimiters.Contains(inner);
+    }
+
+    private static bool BalancedParens(string s)
+    {
+        int depth = 0;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c is '\'' or '"')
+            {
+                int q = i + 1;
+                while (q < s.Length && s[q] != c) q++;
+                i = q;
+                continue;
+            }
+            if (c == '(') depth++;
+            else if (c == ')' && --depth < 0) return false;
+        }
+        return depth == 0;
     }
     private static IEnumerable<(int Index, string Text)> RawProseSegments(string text)
     {

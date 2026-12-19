@@ -18,7 +18,8 @@ public static class ReportWriter
         sb.AppendLine(new string('-', 8 + 2 + 9 + 2 + 7 + 2 + 9 + 2 + 7 + 2 + wName));
         foreach (var r in reports)
         {
-            var name = TextSanitizer.Clean(r.Label).Length > wName ? r.Label[..(wName - 1)] + "~" : r.Label;
+            var cleanLabel = TextSanitizer.Clean(r.Label);
+            var name = cleanLabel.Length > wName ? cleanLabel[..(wName - 1)] + "~" : cleanLabel;
             sb.AppendLine($"{VerdictWord(r.Verdict),-8}  {Fmt.Bytes(r.TotalBytes),9}  {r.Tensors.Count,7}  {Fmt.Bytes(r.BytesRead),9}  {r.Elapsed.TotalSeconds,6:F1}s  {name}");
         }
         foreach (var r in reports)

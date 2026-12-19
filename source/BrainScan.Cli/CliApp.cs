@@ -103,7 +103,7 @@ What Brain Scan can't check:
 
         Args a;
         try { a = Parse(argv); }
-        catch (ArgumentException ex) { stderr.WriteLine("error: " + ex.Message); stderr.WriteLine("Run 'brainscan --help' for usage."); return ExitError; }
+        catch (ArgumentException ex) { stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message)); stderr.WriteLine("Run 'brainscan --help' for usage."); return ExitError; }
 
         if (a.Help) { stdout.Write(Help); return ExitGood; }
         if (a.Version) { stdout.WriteLine(ToolVersion); return ExitGood; }
@@ -112,7 +112,7 @@ What Brain Scan can't check:
         List<string> files;
         try { files = CollectFiles(a.Paths, a.Recursive, a.Scan.FollowSplits); }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
-        { stderr.WriteLine("error: " + ex.Message); return ExitError; }
+        { stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message)); return ExitError; }
         if (files.Count == 0) { stderr.WriteLine("error: no GGUF files found."); return ExitError; }
 
         bool single = files.Count == 1;
@@ -128,7 +128,7 @@ What Brain Scan can't check:
         foreach (var outPath in new[] { a.Report, a.Manifest }.Where(p => p is not null))
         {
             var problem = OutputGuard.Check(outPath!, modelPaths, a.Force);
-            if (problem is not null) { stderr.WriteLine("error: " + problem); return ExitError; }
+            if (problem is not null) { stderr.WriteLine("error: " + TextSanitizer.Clean(problem)); return ExitError; }
         }
 
         var reports = new List<ModelReport>();
@@ -141,9 +141,9 @@ What Brain Scan can't check:
             var f = files[i];
             // Ollama blobs (sha256-HEX in a blobs folder) are shown with the model names from the manifests.
             var blobNames = ollamaNames.Lookup(f);
-            if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning {OllamaNameIndex.FullLabel(f, blobNames)} ({i + 1}/{files.Count})...");
+            if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning {TextSanitizer.Clean(OllamaNameIndex.FullLabel(f, blobNames))} ({i + 1}/{files.Count})...");
             var shortLabel = blobNames is null ? null : OllamaNameIndex.ShortLabel(f, blobNames);
-            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => stderr.Write($"\r  {shortLabel ?? p.File}: {p.TensorsDone}/{p.TensorsTotal} tensors, {Fmt.Bytes(p.BytesRead)} read   ")) : null;
+            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => stderr.Write($"\r  {TextSanitizer.Clean(shortLabel ?? p.File)}: {p.TensorsDone}/{p.TensorsTotal} tensors, {Fmt.Bytes(p.BytesRead)} read   ")) : null;
             try
             {
                 var r = HealthScanner.Scan(f, a.Scan, prog, ct);
@@ -151,7 +151,7 @@ What Brain Scan can't check:
                 if (a.Verify is not null) Integrity.Verify(r, Integrity.ReadManifest(a.Verify));
                 if (a.Compare is not null)
                 {
-                    if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning reference {OllamaNameIndex.FullLabel(a.Compare, ollamaNames.Lookup(a.Compare))}...");
+                    if (!a.Quiet && !a.Json) stderr.WriteLine($"Scanning reference {TextSanitizer.Clean(OllamaNameIndex.FullLabel(a.Compare, ollamaNames.Lookup(a.Compare)))}...");
                     var reference = HealthScanner.Scan(a.Compare, a.Scan, null, ct);
                     Integrity.Compare(r, reference);
                 }
@@ -161,13 +161,13 @@ What Brain Scan can't check:
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
             {
                 if (live) stderr.WriteLine();
-                stderr.WriteLine($"error: {OllamaNameIndex.FullLabel(f, blobNames)}: {ex.Message}");
+                stderr.WriteLine($"error: {TextSanitizer.Clean(OllamaNameIndex.FullLabel(f, blobNames))}: {TextSanitizer.Clean(ex.Message)}");
                 hadError = true;
             }
         }
 
         if (a.Json) stdout.WriteLine(ReportWriter.Json(reports, ToolVersion, a.Tensors));
-        else if (a.Quiet) foreach (var r in reports) stdout.WriteLine($"{ReportWriter.VerdictWord(r.Verdict),-7} {r.FullLabel}");
+        else if (a.Quiet) foreach (var r in reports) stdout.WriteLine($"{ReportWriter.VerdictWord(r.Verdict),-7} {TextSanitizer.Clean(r.FullLabel)}");
         else stdout.Write(ReportWriter.Text(reports, a.Details));
 
         try
@@ -176,7 +176,7 @@ What Brain Scan can't check:
             {
                 bool json = a.Report.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
                 File.WriteAllText(Path.GetFullPath(a.Report), json ? ReportWriter.Json(reports, ToolVersion, true) : ReportWriter.Markdown(reports, ToolVersion));
-                if (!a.Quiet && !a.Json) stderr.WriteLine($"Report saved: {a.Report}");
+                if (!a.Quiet && !a.Json) stderr.WriteLine($"Report saved: {TextSanitizer.Clean(a.Report)}");
             }
             if (a.Manifest is not null && reports.Count == 1)
             {
@@ -184,11 +184,11 @@ What Brain Scan can't check:
                 using (var fs = new FileStream(Path.GetFullPath(a.Manifest), FileMode.Create, FileAccess.Write, FileShare.None))
                 using (var jw = new System.Text.Json.Utf8JsonWriter(fs, new System.Text.Json.JsonWriterOptions { Indented = true }))
                     m.WriteTo(jw);
-                if (!a.Quiet && !a.Json) stderr.WriteLine($"Manifest saved: {a.Manifest} (for {reports[0].FullLabel})");
+                if (!a.Quiet && !a.Json) stderr.WriteLine($"Manifest saved: {TextSanitizer.Clean(a.Manifest)} (for {TextSanitizer.Clean(reports[0].FullLabel)})");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        { stderr.WriteLine("error: could not save output: " + ex.Message); return ExitError; }
+        { stderr.WriteLine("error: could not save output: " + TextSanitizer.Clean(ex.Message)); return ExitError; }
 
         if (hadError) return ExitError;
         var worst = reports.Count == 0 ? Verdict.Good : reports.Max(r => r.Verdict);
@@ -309,7 +309,7 @@ public static class OutputGuard
             if (string.Equals(mf, outFull, cmp) || string.Equals(mf, resolvedOutFull, cmp))
             {
                 var names = new OllamaNameIndex().Lookup(mf);
-                return $"refusing to write over a model file: {outPath}" + (names is null ? "" : " (" + OllamaNameIndex.FullLabel(mf, names) + ")");
+                return $"refusing to write over a model file: {outPath}" + (names is null ? "" : " (" + TextSanitizer.Clean(OllamaNameIndex.FullLabel(mf, names)) + ")");
             }
             var md = Directory.Exists(mf) ? mf : Path.GetDirectoryName(mf) ?? "";
             var resolvedMd = ResolveRealDirectory(md);
@@ -384,13 +384,13 @@ public static class OutputGuard
         try
         {
             var fi = new FileInfo(path);
-            if (fi.Length == 0) return true;
+            if (fi.Length == 0) return false;
             int len = (int)Math.Min(fi.Length, 4096);
             var buf = new byte[len];
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 int got = fs.Read(buf, 0, len);
-                if (got <= 0) return true;
+                if (got <= 0) return false;
                 var head = System.Text.Encoding.UTF8.GetString(buf, 0, got).TrimStart();
                 if (head.StartsWith("# Brain Scan", StringComparison.Ordinal)) return true;
                 if (head.StartsWith("{", StringComparison.Ordinal) &&

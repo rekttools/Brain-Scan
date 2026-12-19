@@ -17,7 +17,7 @@ bool machine = rest.Any(a => a is "--json" or "-q" or "--quiet");
 bool shown = !noBanner && RektBanner.TryWriteToConsole("brain scan", CliApp.ToolVersion + "  (read-only; offline unless you add --online)", machine);
 if (shown) Console.Out.WriteLine();
 int code = (shown && rest.Contains("--version")) ? CliApp.ExitGood : CliApp.Run(rest, Console.Out, Console.Error, cts.Token);
-if (pause && !Console.IsInputRedirected)
+if (pause && !Console.IsInputRedirected && !Console.IsOutputRedirected)
 {
     Console.Out.WriteLine();
     Console.Out.Write("Press Enter to close...");

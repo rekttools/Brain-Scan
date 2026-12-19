@@ -29,21 +29,25 @@ foreach ($ic in $iconCandidates) {
 }
 
 # Invoke conhost.exe -> brainscan.exe directly (no cmd.exe wrapper, so filenames with &, |, ^, % cannot inject commands).
+# conhost.exe is started by its full path so a stray conhost.exe in the current folder can never be picked up.
+# Folders and folder backgrounds are passed as "%1\." / "%V\.": a drive root such as C:\ ends in a backslash, and
+# "C:\" would escape the closing quote. "C:\." keeps the quotes intact and still names the same folder.
+$conhost = Join-Path $env:SystemRoot "System32\conhost.exe"
 $entries = @(
     @{
         Key     = "HKCU:\Software\Classes\SystemFileAssociations\.gguf\shell\BrainScan"
         Label   = "Scan with Brain Scan"
-        Command = "conhost.exe `"$ExePath`" check `"%1`" --pause"
+        Command = "`"$conhost`" `"$ExePath`" check `"%1`" --pause"
     },
     @{
         Key     = "HKCU:\Software\Classes\Directory\shell\BrainScan"
         Label   = "Scan folder with Brain Scan"
-        Command = "conhost.exe `"$ExePath`" `"%1`" --pause"
+        Command = "`"$conhost`" `"$ExePath`" `"%1\.`" --pause"
     },
     @{
         Key     = "HKCU:\Software\Classes\Directory\Background\shell\BrainScan"
         Label   = "Scan folder with Brain Scan"
-        Command = "conhost.exe `"$ExePath`" `"%V`" --pause"
+        Command = "`"$conhost`" `"$ExePath`" `"%V\.`" --pause"
     }
 )
 

@@ -23,7 +23,7 @@ internal static class CheckCommand
         try { parsed = Parse(argv); }
         catch (ArgumentException ex)
         {
-            stderr.WriteLine("error: " + ex.Message);
+            stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message));
             stderr.WriteLine("Run 'brainscan check --help' for usage.");
             return CliApp.ExitError;
         }
@@ -48,7 +48,7 @@ internal static class CheckCommand
             ModelCheckReport report;
             try { report = ModelChecker.Run(parsed.Path ?? "", options, progress, ct); }
             finally { progress?.Finish(); }
-            if (!string.IsNullOrWhiteSpace(report.Notice)) stderr.WriteLine(report.Notice);
+            if (!string.IsNullOrWhiteSpace(report.Notice)) stderr.WriteLine(TextSanitizer.Clean(report.Notice));
             if (parsed.Json) stdout.WriteLine(CheckReportWriter.Json(report, CliApp.ToolVersion));
             else stdout.Write(CheckReportWriter.Text(report, parsed.Details, parsed.ShowTemplate));
 
@@ -56,13 +56,13 @@ internal static class CheckCommand
             {
                 var models = report.Health.Files.Select(f => f.Path).Append(report.Health.Path);
                 var problem = OutputGuard.Check(parsed.Report, models, parsed.Force);
-                if (problem is not null) { stderr.WriteLine("error: " + problem); return CliApp.ExitError; }
+                if (problem is not null) { stderr.WriteLine("error: " + TextSanitizer.Clean(problem)); return CliApp.ExitError; }
                 bool json = parsed.Report.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
                 var body = json
                     ? CheckReportWriter.Json(report, CliApp.ToolVersion)
                     : CheckReportWriter.Markdown(report, CliApp.ToolVersion);
                 File.WriteAllText(Path.GetFullPath(parsed.Report), body);
-                stderr.WriteLine("Report saved: " + parsed.Report);
+                stderr.WriteLine("Report saved: " + TextSanitizer.Clean(parsed.Report));
             }
             return CheckReportWriter.ExitCode(report);
         }
@@ -73,7 +73,7 @@ internal static class CheckCommand
         }
         catch (Exception ex) when (ex is FileNotFoundException or ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException or GgufFormatException)
         {
-            stderr.WriteLine("error: " + ex.Message);
+            stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message));
             return CliApp.ExitError;
         }
     }
@@ -179,13 +179,13 @@ internal static class CheckCommand
                 if (Tick.IsMatch(value))
                 {
                     if (!_live) return;
-                    var line = value.Length > 100 ? value[..100] : value;
+                    var safe = TextSanitizer.Clean(value); var line = safe.Length > 100 ? safe[..100] : safe;
                     _err.Write("\r" + line.PadRight(Math.Max(_pending, line.Length)));
                     _pending = Math.Max(_pending, line.Length);
                     return;
                 }
                 Finish();
-                _err.WriteLine(value);
+                _err.WriteLine(TextSanitizer.Clean(value));
             }
         }
         public void Finish()

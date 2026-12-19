@@ -156,6 +156,18 @@ WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any m
 
 The release package includes `context-menu\install-context-menu.ps1` and `context-menu\uninstall-context-menu.ps1` (no admin rights needed; writes only to `HKCU:\Software\Classes`). Installing adds **Scan with Brain Scan** to `.gguf` files and **Scan folder with Brain Scan** to folders and folder backgrounds, launching `brainscan.exe` directly in a console window with `--pause` so it waits for Enter before closing.
 
+To install, open PowerShell in the `context-menu` folder of the release package and run:
+
+    powershell -ExecutionPolicy Bypass -File .\install-context-menu.ps1
+
+If `brainscan.exe` is not in the `win-x64` folder next to `context-menu`, pass its full path:
+
+    powershell -ExecutionPolicy Bypass -File .\install-context-menu.ps1 -ExePath "C:\Tools\BrainScan\brainscan.exe"
+
+To remove the menu entries, run:
+
+    powershell -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1
+
 ### Startup banner
 
 On an interactive terminal, `brainscan` starts with the official rekt.tools banner: the 15-line monochrome Braille skull and `REKT.TOOLS` wordmark, then a blank line, `brain scan` and the version line. It is never printed with `--json`, `-q`/`--quiet`, or when output is piped or redirected. `NO_COLOR` (any value) or `TERM=dumb` gives a plain one-color banner. Add `--no-banner` to turn it off.

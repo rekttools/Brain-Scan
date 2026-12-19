@@ -32,7 +32,7 @@ public sealed class HttpHubClient : IHubClient, IDisposable
         _maxBytes = Math.Max(1024, maxResponseBytes);
         var handler = new HttpClientHandler { AllowAutoRedirect = false };
         _http = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.8");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.9");
     }
 
     public static void ValidateHubUrl(string? hubUrl)
