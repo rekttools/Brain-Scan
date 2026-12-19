@@ -28,7 +28,7 @@ public sealed class HttpHubClient : IHubClient, IDisposable
     public HttpHubClient(int timeoutSeconds = 10)
     {
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.4");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/0.2.5");
     }
 
     public HubGet Get(string url, CancellationToken ct)
