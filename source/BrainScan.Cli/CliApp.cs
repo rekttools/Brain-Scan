@@ -86,6 +86,12 @@ What Brain Scan can't check:
   template (check 3) and the program that loads the file, so keep Ollama and llama.cpp up to date.
 """;
 
+    internal static void WriteHelp(TextWriter stdout)
+    {
+        stdout.Write(Help);
+        if (Help.Length == 0 || Help[^1] != '\n') stdout.Write('\n');
+    }
+
     private sealed class Args
     {
         public List<string> Paths { get; } = new();
@@ -106,7 +112,7 @@ What Brain Scan can't check:
         try { a = Parse(argv); }
         catch (ArgumentException ex) { stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message)); stderr.WriteLine("Run 'brainscan --help' for usage."); return ExitError; }
 
-        if (a.Help) { stdout.Write(Help); return ExitGood; }
+        if (a.Help) { WriteHelp(stdout); return ExitGood; }
         if (a.Version) { stdout.WriteLine(ToolVersion); return ExitGood; }
         if (a.Paths.Count == 0) { stderr.WriteLine("error: give a GGUF file or a folder to scan."); stderr.WriteLine("Run 'brainscan --help' for usage."); return ExitError; }
 

@@ -53,7 +53,7 @@ public static partial class Tests
         True(File.ReadAllText(Path.Combine(fonts, "OFL.txt")).Contains("SIL OPEN FONT LICENSE Version 1.1", StringComparison.Ordinal), "OFL text");
     }
 
-    public static void TerminalProfile_ScriptsInstallAndMoveInsteadOfDelete()
+    public static void TerminalProfile_ScriptsInstallOverwriteAndUninstallRemoves()
     {
         var dir = ProfileDir();
         var install = File.ReadAllText(Path.Combine(dir, "install.ps1"));
@@ -61,12 +61,18 @@ public static partial class Tests
         True(install.Contains("Windows Terminal\\Fragments\\BrainScan", StringComparison.Ordinal), "fragment folder");
         True(install.Contains("CurrentVersion\\Fonts", StringComparison.Ordinal) && install.Contains("HKCU:", StringComparison.Ordinal), "per-user font registration");
         True(install.Contains("-p \"Brain Scan\"", StringComparison.Ordinal), "shortcut runs wt -p");
-        foreach (var (name, s) in new[] { ("install", install), ("uninstall", uninstall) })
-        {
-            True(!s.Contains("Remove-Item ", StringComparison.OrdinalIgnoreCase) && !s.Contains("[IO.File]::Delete", StringComparison.OrdinalIgnoreCase) && !s.Contains("rd /s", StringComparison.OrdinalIgnoreCase), name + " never deletes files");
-            True(s.Contains("Move-Item", StringComparison.Ordinal), name + " moves files to a backup");
-            True(s.All(c => c < 128), name + " is plain ASCII");
-        }
+        True(install.Contains("BackupDir", StringComparison.Ordinal) && install.Contains("Move-Item", StringComparison.Ordinal), "backup only when -BackupDir is passed");
+        True(!install.Contains("TerminalProfile-backup", StringComparison.Ordinal), "install does not create a backup stamp");
+        True(install.Contains("Copy-Item", StringComparison.Ordinal) && install.Contains("-Force", StringComparison.Ordinal), "install overwrites in place");
+        True(uninstall.Contains("[System.IO.File]::Delete", StringComparison.Ordinal), "uninstall removes its own files");
+        True(uninstall.Contains("[System.IO.Directory]::Delete", StringComparison.Ordinal), "uninstall removes its own folders");
+        True(uninstall.Contains("Fragments\\BrainScan", StringComparison.Ordinal), "uninstall removes the empty fragment folder");
+        True(uninstall.Contains("TerminalProfile-backup", StringComparison.Ordinal), "uninstall removes old backup stamps");
+        True(uninstall.Contains("KeepFont", StringComparison.Ordinal), "font can be kept");
+        True(!uninstall.Contains("Move-Item", StringComparison.Ordinal), "uninstall does not move files aside");
+        True(!install.Contains("Remove-Item ", StringComparison.OrdinalIgnoreCase) && !uninstall.Contains("Remove-Item ", StringComparison.OrdinalIgnoreCase), "scripts do not call Remove-Item");
+        True(!install.Contains("rd /s", StringComparison.OrdinalIgnoreCase) && !uninstall.Contains("rd /s", StringComparison.OrdinalIgnoreCase), "scripts do not call rd /s");
+        True(install.All(c => c < 128) && uninstall.All(c => c < 128), "scripts are plain ASCII");
     }
 
     public static void TerminalProfile_IconIsTheApprovedMultiSizeIco()

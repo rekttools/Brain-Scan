@@ -1003,7 +1003,8 @@ internal static class TemplateCheck
         ctx.EnsureTokenizerFiles();
         if (ctx.TokenizerDoc is null)
         {
-            acc.Raise(CheckStatus.NotChecked, ctx.TokenizerError ?? "Couldn't read the original maker's chat template.");
+            acc.Raise(CheckStatus.Warning, OnlineReference.Failed(ctx.TokenizerConfigError ?? ctx.TokenizerError),
+                "The local template was still checked. Run again when the original maker's tokenizer_config.json can be read.");
             return;
         }
         if (!ctx.TokenizerDoc.RootElement.TryGetProperty("chat_template", out var el))

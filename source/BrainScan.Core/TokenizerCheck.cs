@@ -203,7 +203,8 @@ internal static class TokenizerCheck
         {
             ctx.EnsureTokenizerFiles();
             if (ctx.TokenizerDoc is null && ctx.GenerationDoc is null)
-                acc.Raise(CheckStatus.NotChecked, ctx.TokenizerError ?? "Couldn't read the original maker's tokenizer files.");
+                acc.Raise(CheckStatus.Warning, OnlineReference.Failed(ctx.TokenizerError),
+                    "The local tokenizer was still checked. Run again when the original maker's tokenizer files can be read.");
             else
                 CompareOnline(ctx, acc, tokens, count);
         }

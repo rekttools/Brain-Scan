@@ -28,7 +28,7 @@ internal static class CheckCommand
             return CliApp.ExitError;
         }
 
-        if (parsed.Help) { stdout.Write(CliApp.Help); return CliApp.ExitGood; }
+        if (parsed.Help) { CliApp.WriteHelp(stdout); return CliApp.ExitGood; }
         if (parsed.Version) { stdout.WriteLine(CliApp.ToolVersion); return CliApp.ExitGood; }
 
         var options = parsed.Options;

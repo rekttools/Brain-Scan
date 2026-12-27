@@ -20,20 +20,129 @@ public sealed class HubGet
     public string? Error { get; init; }
 }
 
+/// <summary>
+/// Decides whether a hub redirect may be followed. Only HTTPS hosts on the Hugging Face allowlist,
+/// never a downgrade, and never a loopback, private, or link-local target.
+/// </summary>
+internal static class HubRedirectPolicy
+{
+    public const int MaxHops = 5;
+
+    private static readonly string[] SensitiveHeaders =
+    {
+        "Authorization", "Proxy-Authorization", "Cookie", "Cookie2", "X-Api-Key", "X-Auth-Token",
+    };
+
+    internal static IReadOnlyList<string> SensitiveHeaderNames => SensitiveHeaders;
+
+    internal static bool TryGetNext(Uri current, Uri? location, out Uri next, out string why)
+    {
+        next = current;
+        why = "";
+        if (location is null)
+        {
+            why = "The redirect had no Location header.";
+            return false;
+        }
+        Uri resolved;
+        try { resolved = location.IsAbsoluteUri ? location : new Uri(current, location); }
+        catch (UriFormatException)
+        {
+            why = "The redirect Location was not a valid URL.";
+            return false;
+        }
+        if (!string.IsNullOrEmpty(resolved.UserInfo))
+        {
+            why = "The redirect URL contains user info.";
+            return false;
+        }
+        if (!resolved.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            why = current.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                ? "The redirect would downgrade HTTPS to " + resolved.Scheme + "."
+                : "Brain Scan only follows redirects to HTTPS Hugging Face hosts.";
+            return false;
+        }
+        if (IsBlockedAddress(resolved))
+        {
+            why = "The redirect target is a loopback, private, or link-local address.";
+            return false;
+        }
+        if (!HostAllowed(resolved.IdnHost))
+        {
+            why = "The redirect host is not on the Hugging Face allowlist.";
+            return false;
+        }
+        next = resolved;
+        return true;
+    }
+
+    internal static bool HostAllowed(string host)
+    {
+        host = host.Trim().TrimEnd('.').ToLowerInvariant();
+        if (host.Length == 0 || IPAddress.TryParse(host, out _)) return false;
+        if (host.Equals("huggingface.co", StringComparison.Ordinal) || host.Equals("hf.co", StringComparison.Ordinal))
+            return true;
+        if (host.EndsWith(".huggingface.co", StringComparison.Ordinal) && host.Length > "huggingface.co".Length + 1)
+            return true;
+        if (host.EndsWith(".hf.co", StringComparison.Ordinal) && host.Length > "hf.co".Length + 1)
+            return true;
+        return false;
+    }
+
+    private static bool IsBlockedAddress(Uri uri)
+    {
+        var host = uri.IdnHost.Trim().TrimEnd('.');
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.IsLoopback) return true;
+        if (!IPAddress.TryParse(host, out var ip)) return false;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip)) return true;
+        var bytes = ip.GetAddressBytes();
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            if (bytes[0] is 0 or 10 or 127) return true;
+            if (bytes[0] == 169 && bytes[1] == 254) return true;
+            if (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) return true;
+            if (bytes[0] == 192 && bytes[1] == 168) return true;
+            if (bytes[0] == 100 && bytes[1] is >= 64 and <= 127) return true;
+            if (bytes[0] >= 224) return true;
+        }
+        else if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            if ((bytes[0] & 0xFE) == 0xFC) return true; // fc00::/7 unique local
+            if (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80) return true; // fe80::/10 link-local
+            if (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0xC0) return true; // fec0::/10 site-local
+            if (bytes[0] == 0xFF) return true; // multicast
+        }
+        return false;
+    }
+}
+
 /// <summary>GETs public hub files. Timeout defaults to 10 seconds. Sends no model, hash, or path.</summary>
 public sealed class HttpHubClient : IHubClient, IDisposable
 {
     public const int MaxResponseBytes = 10 * 1024 * 1024; // 10 MB cap
+    internal const string UserAgent = "brainscan/1.0.0";
     private readonly HttpClient _http;
     private readonly int _maxBytes;
 
     public HttpHubClient(int timeoutSeconds = 10, int maxResponseBytes = MaxResponseBytes)
+        : this(CreateHandler(), timeoutSeconds, maxResponseBytes) { }
+
+    internal HttpHubClient(HttpMessageHandler handler, int timeoutSeconds = 10, int maxResponseBytes = MaxResponseBytes)
     {
         _maxBytes = Math.Max(1024, maxResponseBytes);
-        var handler = new HttpClientHandler { AllowAutoRedirect = false };
         _http = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("brainscan/1.0.0");
     }
+
+    internal void SetDefaultHeaderForTests(string name, string value) =>
+        _http.DefaultRequestHeaders.TryAddWithoutValidation(name, value);
+
+    private static HttpMessageHandler CreateHandler() => new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+    };
 
     public static void ValidateHubUrl(string? hubUrl)
     {
@@ -48,37 +157,77 @@ public sealed class HttpHubClient : IHubClient, IDisposable
 
     public HubGet Get(string url, CancellationToken ct)
     {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var current))
+            return new HubGet { Error = "The request URL is not valid." };
+        Uri? previous = null;
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            using var resp = _http.Send(req, HttpCompletionOption.ResponseHeadersRead, ct);
-            int code = (int)resp.StatusCode;
-            if (code is >= 300 and < 400)
-                return new HubGet { Status = code, Error = "The server returned a redirect (" + code + "), which Brain Scan does not follow." };
-            if (resp.Content.Headers.ContentLength is long cl && cl > _maxBytes)
-                return new HubGet { Status = code, Error = "The server response was too large." };
-            using var stream = resp.Content.ReadAsStream(ct);
-            using var ms = new MemoryStream();
-            var buf = new byte[16384];
-            int total = 0;
-            while (true)
+            for (int hop = 0; ; hop++)
             {
-                int n = stream.Read(buf, 0, buf.Length);
-                if (n <= 0) break;
-                total += n;
-                if (total > _maxBytes)
-                    return new HubGet { Status = code, Error = "The server response was too large." };
-                ms.Write(buf, 0, n);
+                bool hostChanged = previous is not null
+                    && !string.Equals(previous.IdnHost, current.IdnHost, StringComparison.OrdinalIgnoreCase);
+                if (hostChanged) StripSensitiveHeaders();
+                using var req = new HttpRequestMessage(HttpMethod.Get, current);
+                req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+                using var resp = _http.Send(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                int code = (int)resp.StatusCode;
+                if (code is 301 or 302 or 303 or 307 or 308)
+                {
+                    if (hop >= HubRedirectPolicy.MaxHops)
+                        return new HubGet { Status = code, Error = RedirectError(code, "Too many redirects.") };
+                    if (!HubRedirectPolicy.TryGetNext(current, resp.Headers.Location, out var next, out var why))
+                        return new HubGet { Status = code, Error = RedirectError(code, why) };
+                    previous = current;
+                    current = next;
+                    continue;
+                }
+                return ReadBody(resp, code, ct);
             }
-            var body = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
-            if (!resp.IsSuccessStatusCode)
-                return new HubGet { Status = code, Body = body, Error = "The server returned " + code + "." };
-            return new HubGet { Ok = true, Status = code, Body = body };
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
         {
             return new HubGet { Error = "Couldn't reach the server." };
         }
+    }
+
+    private void StripSensitiveHeaders()
+    {
+        foreach (var name in HubRedirectPolicy.SensitiveHeaderNames)
+            _http.DefaultRequestHeaders.Remove(name);
+    }
+
+    private static string RedirectError(int code, string why)
+    {
+        var extra = string.IsNullOrWhiteSpace(why) ? "" : " " + why.Trim();
+        return "The server returned a redirect (" + code + "), which Brain Scan does not follow." + extra;
+    }
+
+    private HubGet ReadBody(HttpResponseMessage resp, int code, CancellationToken ct)
+    {
+        if (resp.Content is null)
+        {
+            if (resp.IsSuccessStatusCode) return new HubGet { Ok = true, Status = code, Body = "" };
+            return new HubGet { Status = code, Error = "The server returned " + code + "." };
+        }
+        if (resp.Content.Headers.ContentLength is long declared && declared > _maxBytes)
+            return new HubGet { Status = code, Error = "The server response was too large." };
+        using var stream = resp.Content.ReadAsStream(ct);
+        using var ms = new MemoryStream();
+        var buf = new byte[16384];
+        int total = 0;
+        while (true)
+        {
+            int n = stream.Read(buf, 0, buf.Length);
+            if (n <= 0) break;
+            total += n;
+            if (total > _maxBytes)
+                return new HubGet { Status = code, Error = "The server response was too large." };
+            ms.Write(buf, 0, n);
+        }
+        var body = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        if (!resp.IsSuccessStatusCode)
+            return new HubGet { Status = code, Body = body, Error = "The server returned " + code + "." };
+        return new HubGet { Ok = true, Status = code, Body = body };
     }
 
     public void Dispose() => _http.Dispose();

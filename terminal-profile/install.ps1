@@ -3,11 +3,12 @@
 #   2. Copies the Windows Terminal fragment (profile "Brain Scan" + colour scheme) to
 #      %LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\BrainScan\.
 #   3. Makes a Start menu shortcut "Brain Scan (Terminal)" that runs:  wt -p "Brain Scan"
-# Anything it would replace is MOVED to a backup folder first, never deleted.
-# Usage:  powershell -ExecutionPolicy Bypass -File install.ps1 [-InstallDir C:\Tools\BrainScan] [-NoShortcut]
+# A normal install overwrites Brain Scan's own files in place. Replaced files are moved only when -BackupDir is passed.
+# Usage:  powershell -ExecutionPolicy Bypass -File install.ps1 [-InstallDir C:\Tools\BrainScan] [-NoShortcut] [-BackupDir folder]
 param(
     [string]$InstallDir = 'C:\Tools\BrainScan',
-    [switch]$NoShortcut
+    [switch]$NoShortcut,
+    [string]$BackupDir = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -25,13 +26,12 @@ foreach ($f in @($fontSrc, $oflSrc, $fragSrc, $startSrc)) {
 }
 if (-not $iconSrc) { throw 'Missing icon file Brain-Scan.ico (icon\ next to this script, or assets\icon\ in the source).' }
 
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backup = Join-Path $env:LOCALAPPDATA "BrainScan\TerminalProfile-backup\$stamp"
-function Save-Backup([string]$path) {
-    # Moves an existing file into the backup folder. Never deletes.
+function Save-Replaced([string]$path) {
+    # Overwrite in place unless the user asked for a backup folder.
+    if ([string]::IsNullOrWhiteSpace($BackupDir)) { return }
     if (Test-Path -LiteralPath $path) {
-        New-Item -ItemType Directory -Force -Path $backup | Out-Null
-        Move-Item -LiteralPath $path -Destination (Join-Path $backup ((Split-Path $path -Leaf) + '.' + [guid]::NewGuid().ToString('N').Substring(0, 6)))
+        New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
+        Move-Item -LiteralPath $path -Destination (Join-Path $BackupDir ((Split-Path $path -Leaf) + '.' + [guid]::NewGuid().ToString('N').Substring(0, 6)))
         Write-Host "  backed up: $path"
     }
 }
@@ -53,8 +53,8 @@ $fontDst = Join-Path $fontDir 'VT323-Regular.ttf'
 $same = (Test-Path -LiteralPath $fontDst) -and ((Get-FileHash -LiteralPath $fontDst -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $fontSrc -Algorithm SHA256).Hash)
 if ($same) { Write-Host '  already installed' }
 else {
-    Save-Backup $fontDst
-    Copy-Item -LiteralPath $fontSrc -Destination $fontDst
+    Save-Replaced $fontDst
+    Copy-Item -LiteralPath $fontSrc -Destination $fontDst -Force
     Write-Host "  copied to $fontDst"
 }
 $fontKey = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
@@ -70,10 +70,10 @@ $iconDst = Join-Path $fragDir 'Brain-Scan.ico'
 $startDst = Join-Path $fragDir 'BrainScan-start.ps1'
 $oflDst = Join-Path $fragDir 'VT323-OFL.txt'
 $jsonDst = Join-Path $fragDir 'brainscan.json'
-foreach ($p in @($iconDst, $startDst, $oflDst, $jsonDst)) { Save-Backup $p }
-Copy-Item -LiteralPath $iconSrc -Destination $iconDst
-Copy-Item -LiteralPath $startSrc -Destination $startDst
-Copy-Item -LiteralPath $oflSrc -Destination $oflDst
+foreach ($p in @($iconDst, $startDst, $oflDst, $jsonDst)) { Save-Replaced $p }
+Copy-Item -LiteralPath $iconSrc -Destination $iconDst -Force
+Copy-Item -LiteralPath $startSrc -Destination $startDst -Force
+Copy-Item -LiteralPath $oflSrc -Destination $oflDst -Force
 $json = (Get-Content -LiteralPath $fragSrc -Raw -Encoding UTF8).
     Replace('{{START}}', (JsonText $startDst)).Replace('{{DIR}}', (JsonText $InstallDir)).Replace('{{ICON}}', (JsonText $iconDst))
 $check = $json | ConvertFrom-Json   # stops here if the result is not valid JSON
@@ -88,7 +88,7 @@ Write-Host "  fragment: $jsonDst"
 if (-not $NoShortcut) {
     Write-Host 'Start menu shortcut: Brain Scan (Terminal)'
     $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Brain Scan (Terminal).lnk'
-    Save-Backup $lnk
+    Save-Replaced $lnk
     $sh = New-Object -ComObject WScript.Shell
     $s = $sh.CreateShortcut($lnk)
     $s.TargetPath = $wt
@@ -102,4 +102,4 @@ if (-not $NoShortcut) {
 
 Write-Host ''
 Write-Host 'Done. Close and reopen Windows Terminal so it finds the new font and profile, then pick "Brain Scan" from the tab menu or the Start menu shortcut.'
-if (Test-Path -LiteralPath $backup) { Write-Host "Replaced files were moved to: $backup" }
+if (-not [string]::IsNullOrWhiteSpace($BackupDir) -and (Test-Path -LiteralPath $BackupDir)) { Write-Host "Replaced files were moved to: $BackupDir" }

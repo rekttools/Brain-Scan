@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Brain Scan"
+      Manufacturer="rekt.tools"
+      Version="$(var.ProductVersion)"
+      UpgradeCode="7F3C2A91-6E14-4B7D-9C58-2A6E0D4B8F11"
+      Scope="perMachine"
+      Compressed="yes">
+    <MajorUpgrade AllowDowngrades="no" DowngradeErrorMessage="A newer version of Brain Scan is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Brain Scan">
+        <Component Id="CmpBrainscanExe" Guid="*">
+          <File Id="FilBrainscanExe" Source="$(var.PayloadDir)\brainscan.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="CmpReadme" Guid="*">
+          <File Id="FilReadme" Source="$(var.PayloadDir)\README.md" KeyPath="yes" />
+        </Component>
+        <Component Id="CmpLicense" Guid="*">
+          <File Id="FilLicense" Source="$(var.PayloadDir)\LICENSE" KeyPath="yes" />
+        </Component>
+        <Component Id="CmpNotices" Guid="*">
+          <File Id="FilNotices" Source="$(var.PayloadDir)\THIRD-PARTY-NOTICES.md" KeyPath="yes" />
+        </Component>
+        <Directory Id="DirContextMenu" Name="context-menu">
+          <Component Id="CmpContextInstall" Guid="*">
+            <File Id="FilContextInstall" Source="$(var.PayloadDir)\context-menu\install-context-menu.ps1" KeyPath="yes" />
+          </Component>
+          <Component Id="CmpContextUninstall" Guid="*">
+            <File Id="FilContextUninstall" Source="$(var.PayloadDir)\context-menu\uninstall-context-menu.ps1" KeyPath="yes" />
+          </Component>
+        </Directory>
+        <Directory Id="DirTerminalProfile" Name="terminal-profile">
+          <Component Id="CmpProfileInstall" Guid="*">
+            <File Id="FilProfileInstall" Source="$(var.PayloadDir)\terminal-profile\install.ps1" KeyPath="yes" />
+          </Component>
+          <Component Id="CmpProfileUninstall" Guid="*">
+            <File Id="FilProfileUninstall" Source="$(var.PayloadDir)\terminal-profile\uninstall.ps1" KeyPath="yes" />
+          </Component>
+          <Component Id="CmpProfileStart" Guid="*">
+            <File Id="FilProfileStart" Source="$(var.PayloadDir)\terminal-profile\BrainScan-start.ps1" KeyPath="yes" />
+          </Component>
+          <Component Id="CmpProfileFragment" Guid="*">
+            <File Id="FilProfileFragment" Source="$(var.PayloadDir)\terminal-profile\BrainScan.fragment.json" KeyPath="yes" />
+          </Component>
+          <Directory Id="DirProfileFonts" Name="fonts">
+            <Component Id="CmpFontOfl" Guid="*">
+              <File Id="FilFontOfl" Source="$(var.PayloadDir)\terminal-profile\fonts\OFL.txt" KeyPath="yes" />
+            </Component>
+            <Component Id="CmpFontTtf" Guid="*">
+              <File Id="FilFontTtf" Source="$(var.PayloadDir)\terminal-profile\fonts\VT323-Regular.ttf" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Directory Id="DirProfileIcon" Name="icon">
+            <Component Id="CmpProfileIcon" Guid="*">
+              <File Id="FilProfileIcon" Source="$(var.PayloadDir)\terminal-profile\icon\Brain-Scan.ico" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="CmpBrainscanExe" />
+      <ComponentRef Id="CmpReadme" />
+      <ComponentRef Id="CmpLicense" />
+      <ComponentRef Id="CmpNotices" />
+      <ComponentRef Id="CmpContextInstall" />
+      <ComponentRef Id="CmpContextUninstall" />
+      <ComponentRef Id="CmpProfileInstall" />
+      <ComponentRef Id="CmpProfileUninstall" />
+      <ComponentRef Id="CmpProfileStart" />
+      <ComponentRef Id="CmpProfileFragment" />
+      <ComponentRef Id="CmpFontOfl" />
+      <ComponentRef Id="CmpFontTtf" />
+      <ComponentRef Id="CmpProfileIcon" />
+    </Feature>
+  </Package>
+</Wix>

@@ -64,7 +64,7 @@ What the package holds:
 | File | What it is |
 |---|---|
 | `terminal-profile\install.ps1` | Installs the profile for the current user (no admin rights). |
-| `terminal-profile\uninstall.ps1` | Removes it. Everything is moved to a backup folder, nothing is deleted. |
+| `terminal-profile\uninstall.ps1` | Removes it: Brain Scan's fragment files, the empty fragment folder, the Start menu shortcut, the font (unless `-KeepFont`), and any old backup folder. |
 | `terminal-profile\BrainScan.fragment.json` | The Windows Terminal [fragment](https://learn.microsoft.com/windows/terminal/json-fragment-extensions): the profile and the "Brain Scan" color scheme. |
 | `terminal-profile\BrainScan-start.ps1` | What the profile runs when it opens. |
 | `terminal-profile\fonts\VT323-Regular.ttf`, `OFL.txt` | The font (SIL Open Font License 1.1) and its license. |
@@ -79,9 +79,11 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -InstallDir "D:\Apps\Brai
 
 It copies the font to your per-user fonts folder and registers it under `HKCU`, copies the fragment to
 `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\BrainScan\`, and adds a Start menu shortcut
-**Brain Scan (Terminal)** that runs `wt -p "Brain Scan"`. Anything it replaces is moved to
-`%LOCALAPPDATA%\BrainScan\TerminalProfile-backup\<time>\`. Close and reopen Windows Terminal afterwards. To remove it:
-`powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` (add `-KeepFont` to leave the font in place).
+**Brain Scan (Terminal)** that runs `wt -p "Brain Scan"`. A normal install overwrites Brain Scan's own files in place.
+Pass `-BackupDir <folder>` only when you want replaced files moved there first. Close and reopen Windows Terminal afterwards. To remove it:
+`powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` (add `-KeepFont` to leave the font in place). Uninstall deletes
+Brain Scan's fragment files, the empty `Fragments\BrainScan` folder, the shortcut, the font registration, and any
+`%LOCALAPPDATA%\BrainScan\TerminalProfile-backup` folder left by an older installer.
 
 To use another font, change `font.face` for the Brain Scan profile in Windows Terminal's settings (Appearance > Font face);
 the same setting works for every other command-line tool. VT323 is a small pixel font, so raise `font.size` if you want it larger.

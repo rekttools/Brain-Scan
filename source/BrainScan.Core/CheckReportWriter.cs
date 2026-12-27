@@ -63,8 +63,7 @@ public static class CheckReportWriter
             sb.Append("- **").Append(c.Number).Append(" ").Append(TextSanitizer.CleanMarkdown(c.Title)).Append("** (").Append(Word(c.Status)).Append("): ").AppendLine(TextSanitizer.CleanMarkdown(c.Reason));
             if (!string.IsNullOrWhiteSpace(c.WhatToDo))
                 sb.Append("  - What to do: ").AppendLine(TextSanitizer.CleanMarkdown(c.WhatToDo));
-            foreach (var d in c.Details) sb.Append("  - ").AppendLine(TextSanitizer.CleanMarkdown(d));
-            foreach (var kv in c.Data) sb.Append("  - ").Append(TextSanitizer.CleanMarkdown(kv.Key)).Append(": ").AppendLine(TextSanitizer.CleanMarkdown(kv.Value));
+            WriteDetailLines(sb, c, "  ", markdown: true);
         }
         if (report.Templates.Count > 0)
         {
@@ -181,12 +180,39 @@ public static class CheckReportWriter
         if (!string.IsNullOrWhiteSpace(what) && status is CheckStatus.Warning or CheckStatus.Bad)
             sb.Append("  ").Append("".PadRight(36)).Append("What to do: ").AppendLine(TextSanitizer.Clean(what));
         if (details && check is not null)
+            WriteDetailLines(sb, check, "  " + "".PadRight(36), markdown: false);
+    }
+
+    private static void WriteDetailLines(StringBuilder sb, CheckResult check, string indent, bool markdown)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var d in check.Details)
         {
-            foreach (var d in check.Details)
-                sb.Append("  ").Append("".PadRight(36)).AppendLine(TextSanitizer.Clean(d));
-            foreach (var kv in check.Data)
-                sb.Append("  ").Append("".PadRight(36)).Append(TextSanitizer.Clean(kv.Key)).Append(": ").AppendLine(TextSanitizer.Clean(kv.Value));
+            if (HideDetail(check, d) || !seen.Add(d)) continue;
+            if (markdown) sb.Append(indent).Append("- ").AppendLine(TextSanitizer.CleanMarkdown(d));
+            else sb.Append(indent).AppendLine(TextSanitizer.Clean(d));
         }
+        foreach (var kv in check.Data)
+        {
+            var line = kv.Key + ": " + kv.Value;
+            if (HideDetail(check, line) || !seen.Add(line)) continue;
+            if (markdown)
+                sb.Append(indent).Append("- ").Append(TextSanitizer.CleanMarkdown(kv.Key)).Append(": ").AppendLine(TextSanitizer.CleanMarkdown(kv.Value));
+            else
+                sb.Append(indent).Append(TextSanitizer.Clean(kv.Key)).Append(": ").AppendLine(TextSanitizer.Clean(kv.Value));
+        }
+    }
+
+    private static bool HideDetail(CheckResult check, string line)
+    {
+        if (check.Status is not (CheckStatus.Warning or CheckStatus.Bad)) return false;
+        return line.StartsWith("Chat template looks ordinary", StringComparison.Ordinal)
+            || line.StartsWith("The label matches what is inside", StringComparison.Ordinal)
+            || line.StartsWith("Tokenizer looks consistent", StringComparison.Ordinal)
+            || line.StartsWith("Self-consistent", StringComparison.Ordinal)
+            || line.StartsWith("This file uses a known architecture and known tensor types.", StringComparison.Ordinal)
+            || line.Equals("All tensor types are known.", StringComparison.Ordinal)
+            || line.StartsWith("Compared with nothing; settings look self-consistent.", StringComparison.Ordinal);
     }
 
     private static string Tag(CheckStatus status) => status switch

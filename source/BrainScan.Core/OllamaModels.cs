@@ -56,15 +56,20 @@ public static class OllamaModels
         return true;
     }
 
-    public static IReadOnlyList<string> Roots(CheckOptions options)
+    public static IReadOnlyList<string> Roots(CheckOptions options) =>
+        SystemdModels.Discover(
+            options.OllamaModelsDir,
+            Environment.GetEnvironmentVariable("OLLAMA_MODELS"),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            SystemdModels.ReadCapped,
+            SystemdModels.ListDropIns,
+            includeLinuxDefaults: OperatingSystem.IsLinux(),
+            probeSystemd: OperatingSystem.IsLinux());
+
+    internal static string NotFoundMessage(string api, IReadOnlyList<string> roots)
     {
-        if (!string.IsNullOrWhiteSpace(options.OllamaModelsDir)) return new[] { options.OllamaModelsDir };
-        var env = Environment.GetEnvironmentVariable("OLLAMA_MODELS");
-        if (!string.IsNullOrWhiteSpace(env)) return new[] { env };
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (OperatingSystem.IsLinux())
-            return new[] { Path.Combine(home, ".ollama", "models"), "/usr/share/ollama/.ollama/models" };
-        return new[] { Path.Combine(home, ".ollama", "models") };
+        var where = roots.Count == 0 ? "(none)" : string.Join("; ", roots);
+        return "Ollama model '" + api + "' was not found. Searched: " + where + ".";
     }
 
     public static Resolved Resolve(CheckOptions options)
@@ -74,13 +79,14 @@ public static class OllamaModels
             throw new ArgumentException("The Ollama model name is not one Brain Scan understands. Use NAME, NAME:TAG, or hf.co/USER/REPO:TAG.");
         string? manifest = null;
         string? root = null;
-        foreach (var candidate in Roots(options))
+        var roots = Roots(options);
+        foreach (var candidate in roots)
         {
             var path = Path.Combine(candidate, relative);
             if (File.Exists(path)) { manifest = path; root = candidate; break; }
         }
         if (manifest is null || root is null)
-            throw new FileNotFoundException("Ollama model '" + api + "' was not found.");
+            throw new FileNotFoundException(NotFoundMessage(api, roots));
 
         JsonDocument doc;
         try { doc = JsonDocument.Parse(File.ReadAllText(manifest)); }

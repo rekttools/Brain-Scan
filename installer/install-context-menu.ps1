@@ -7,6 +7,7 @@ $ErrorActionPreference = "Stop"
 
 if ([string]::IsNullOrWhiteSpace($ExePath)) {
     $candidates = @(
+        (Join-Path (Split-Path -Parent $PSScriptRoot) "brainscan.exe"),
         (Join-Path (Split-Path -Parent $PSScriptRoot) "win-x64\brainscan.exe"),
         "C:\Tools\BrainScan\brainscan.exe"
     )

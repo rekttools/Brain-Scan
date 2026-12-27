@@ -37,6 +37,16 @@ internal static class MetaNumbers
     }
 }
 
+internal static class OnlineReference
+{
+    public static string Failed(string? why)
+    {
+        var detail = string.IsNullOrWhiteSpace(why) ? "the server did not return the file" : why.Trim();
+        while (detail.EndsWith('.')) detail = detail[..^1];
+        return "The online reference could not be fetched: " + detail + ".";
+    }
+}
+
 internal static class HexHash
 {
     public static string Sha256(string text) =>
@@ -139,6 +149,8 @@ internal sealed class CheckContext : IDisposable
     public JsonDocument? TokenizerDoc { get; private set; }
     public JsonDocument? GenerationDoc { get; private set; }
     public string? TokenizerError { get; private set; }
+    /// <summary>Set when tokenizer_config.json itself could not be fetched, even if generation_config.json was.</summary>
+    public string? TokenizerConfigError { get; private set; }
     private bool _tokenizerTried;
     public bool? ModelWasLoaded { get; set; }
     private readonly List<JsonDocument> _docs = new();
@@ -172,6 +184,7 @@ internal sealed class CheckContext : IDisposable
         _tokenizerTried = true;
         if (!Options.Online || string.IsNullOrWhiteSpace(BaseRepo) || Hub is null) return;
         TokenizerDoc = FetchJson("tokenizer_config.json", out var err1);
+        TokenizerConfigError = err1;
         GenerationDoc = FetchJson("generation_config.json", out var err2);
         if (TokenizerDoc is null && GenerationDoc is null)
             TokenizerError = err1 ?? err2 ?? "Couldn't read the original maker's tokenizer files.";
@@ -264,7 +277,8 @@ internal sealed class Accum
         int cur = _set ? ModelCheckReport.Rank(_status) : -1;
         if (!_set || rank > cur)
         {
-            if (_set && !string.IsNullOrWhiteSpace(Result.Reason))
+            // A Good summary such as "looks ordinary" is no longer true once the check is raised.
+            if (_set && _status != CheckStatus.Good && !string.IsNullOrWhiteSpace(Result.Reason))
                 Result.Details.Insert(0, Result.Reason);
             _status = status;
             Result.Status = status;

@@ -177,13 +177,14 @@ internal static class SettingsCheck
 
         CompareReference(ctx, acc, arch, context, rope, emb, blocks, heads, headsKv, ff, keyLen, experts, expertsUsed, scaleFactor, scaleOrig, scaleType, rms);
 
-        if (acc.Result.Status == CheckStatus.Good)
+        if (ctx.Options.Online && !string.IsNullOrWhiteSpace(ctx.BaseRepo) && ctx.ConfigDoc is null
+            && acc.Result.Status is CheckStatus.Good or CheckStatus.NotChecked)
         {
-            if (!string.IsNullOrWhiteSpace(ctx.ConfigError))
-                acc.SetGoodReason("Self-consistent. " + ctx.ConfigError);
-            else
-                acc.SetGoodReason(ReferenceGoodText(ctx));
+            acc.Raise(CheckStatus.Warning, OnlineReference.Failed(ctx.ConfigError),
+                "The local settings were still checked. Run again when the original maker's config.json can be read.");
         }
+        else if (acc.Result.Status == CheckStatus.Good)
+            acc.SetGoodReason(ReferenceGoodText(ctx));
         return acc.Result;
     }
 
@@ -219,7 +220,8 @@ internal static class SettingsCheck
             if (ctx.BaseIsGuess && ctx.BaseNote is not null) acc.Detail(ctx.BaseNote);
             ctx.EnsureConfig();
             if (ctx.ConfigDoc is null)
-                acc.Raise(CheckStatus.NotChecked, ctx.ConfigError ?? "Couldn't read the original maker's config.json.");
+                acc.Raise(CheckStatus.Warning, OnlineReference.Failed(ctx.ConfigError),
+                    "The local settings were still checked. Run again when the original maker's config.json can be read.");
             else
                 CompareConfigElement(acc, ctx.ConfigDoc.RootElement, ctx.BaseRepo!, context, rope, emb, blocks, heads, headsKv, ff, keyLen, experts, expertsUsed, scaleFactor, scaleOrig, scaleType, rms);
         }
@@ -227,8 +229,10 @@ internal static class SettingsCheck
         {
             if (ctx.Options.Online && string.IsNullOrWhiteSpace(ctx.BaseRepo))
                 acc.Detail("No matching Hugging Face base repo found for online comparison.");
-            else
+            else if (acc.Result.Status == CheckStatus.Good)
                 acc.Detail("Compared with nothing; settings look self-consistent.");
+            else
+                acc.Detail("Not compared with a reference file.");
             if (!string.IsNullOrWhiteSpace(ctx.BaseNote)) acc.Detail(ctx.BaseNote);
             else if (string.IsNullOrWhiteSpace(ctx.BaseRepo))
                 acc.Data("reference", "not-checked");

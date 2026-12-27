@@ -1,0 +1,66 @@
+# Builds the per-machine Brain Scan MSI with WiX 5 and checks an administrative extract.
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-msi.ps1 -Version 1.0.0 -PayloadDir <dir> -OutMsi <msi> -SourceExe <brainscan.exe>
+param(
+    [string]$Version = "1.0.0",
+    [string]$PayloadDir = "",
+    [string]$OutMsi = "",
+    [string]$WixPath = "C:\Projects\_Active_\Rekt.tools\Rekt Desk\dev-logs\work\wpf-1.14.0-additions\installer\msi-build\tools\wix.exe",
+    [string]$PdbPath = "",
+    [string]$SourceExe = ""
+)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($PayloadDir)) { $PayloadDir = Join-Path $root "dev-logs\msi-work\payload" }
+if ([string]::IsNullOrWhiteSpace($OutMsi)) { $OutMsi = Join-Path $root ("releases\" + $Version + "\BrainScan-" + $Version + "-win-x64.msi") }
+if ([string]::IsNullOrWhiteSpace($PdbPath)) { $PdbPath = Join-Path $root "dev-logs\msi-work\BrainScan.wixpdb" }
+if ([string]::IsNullOrWhiteSpace($SourceExe)) { $SourceExe = Join-Path $root ("releases\" + $Version + "\win-x64\brainscan.exe") }
+if (-not (Test-Path -LiteralPath $WixPath)) { throw "WiX was not found at $WixPath" }
+if (-not (Test-Path -LiteralPath $SourceExe)) { throw "Source brainscan.exe was not found at $SourceExe" }
+
+$parts = @($Version.Split('.'))
+while ($parts.Count -lt 4) { $parts += "0" }
+$msiVersion = ($parts[0..3] -join ".")
+$wxs = Join-Path $PSScriptRoot "msi\BrainScan.wxs"
+$work = Join-Path $root "dev-logs\msi-work"
+$intermediate = Join-Path $work ("obj-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+$admin = Join-Path $work ("admin-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+New-Item -ItemType Directory -Force -Path $intermediate, (Split-Path -Parent $PdbPath), (Split-Path -Parent $OutMsi) | Out-Null
+
+$wixArgs = @(
+    "build", "-arch", "x64",
+    "-d", ("PayloadDir=" + $PayloadDir),
+    "-d", ("ProductVersion=" + $msiVersion),
+    "-pdb", $PdbPath,
+    "-intermediatefolder", $intermediate,
+    "-out", $OutMsi,
+    $wxs
+)
+& $WixPath @wixArgs
+if ($LASTEXITCODE -ne 0) { throw "wix build failed with exit $LASTEXITCODE" }
+if (-not (Test-Path -LiteralPath $OutMsi)) { throw "MSI was not written to $OutMsi" }
+if (-not (Test-Path -LiteralPath $PdbPath)) { throw "WiX pdb was not written to $PdbPath" }
+
+$installer = New-Object -ComObject WindowsInstaller.Installer
+$db = $installer.OpenDatabase($OutMsi, 0)
+$custom = @()
+try {
+    $view = $db.OpenView("SELECT Action FROM CustomAction")
+    $view.Execute() | Out-Null
+    while ($rec = $view.Fetch()) { $custom += $rec.StringData(1) }
+}
+catch {
+    $custom = @()
+}
+if ($custom.Count -gt 0) { throw ("MSI has custom actions: " + ($custom -join ", ")) }
+
+$argLine = "/a `"$OutMsi`" /qn TARGETDIR=`"$admin`""
+$proc = Start-Process -FilePath (Join-Path $env:SystemRoot "System32\msiexec.exe") -ArgumentList $argLine -Wait -PassThru -NoNewWindow
+if ($proc.ExitCode -ne 0) { throw "msiexec /a failed with exit $($proc.ExitCode)" }
+$extracted = Get-ChildItem -LiteralPath $admin -Recurse -File -Filter brainscan.exe | Select-Object -First 1
+if (-not $extracted) { throw "Administrative extract has no brainscan.exe" }
+$pdb = @(Get-ChildItem -LiteralPath $admin -Recurse -File | Where-Object { $_.Extension -eq ".pdb" -or $_.Extension -eq ".wixpdb" })
+if ($pdb.Count -gt 0) { throw "Administrative extract contains a pdb" }
+$got = (Get-FileHash -Algorithm SHA256 -LiteralPath $extracted.FullName).Hash
+$want = (Get-FileHash -Algorithm SHA256 -LiteralPath $SourceExe).Hash
+if ($got -ne $want) { throw "Extracted brainscan.exe SHA-256 does not match $SourceExe" }
+Write-Host "MSI OK $OutMsi"
