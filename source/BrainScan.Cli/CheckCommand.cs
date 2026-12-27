@@ -42,6 +42,18 @@ internal static class CheckCommand
             if (clients.NoLedger) options.NoLedger = true;
         }
 
+        // Explicit --llama-cpp is an input. A missing or non-executable path fails here.
+        // Omitted --llama-cpp stays null and keeps loader auto-discovery.
+        if (options.LlamaCppPath is not null)
+        {
+            string? llamaProblem = LlamaCppPathCheck.Problem(options.LlamaCppPath);
+            if (llamaProblem is not null)
+            {
+                stderr.WriteLine("error: " + TextSanitizer.Clean(llamaProblem));
+                return CliApp.ExitError;
+            }
+        }
+
         try
         {
             bool liveSpin = !parsed.Json && ReferenceEquals(stderr, Console.Error) && !Console.IsErrorRedirected;

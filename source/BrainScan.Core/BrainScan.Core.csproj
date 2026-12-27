@@ -10,6 +10,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="brainscan" />
     <InternalsVisibleTo Include="BrainScan.Tests" />
   </ItemGroup>
 </Project>
