@@ -7,7 +7,7 @@ counts and nesting depth, and every tensor offset is bounds-checked before it is
 
 Please report security problems privately, not in a public issue.
 
-Contact: <!-- TODO: add a private contact address or enable GitHub private vulnerability reporting -->
+Report privately via GitHub Private Vulnerability Reporting: https://github.com/rekttools/Brain-Scan/security/advisories/new
 
 Include the tool version (`brainscan --version`), your OS, and a way to reproduce the problem.
 A small crafted file is ideal; please do not send real model files.
