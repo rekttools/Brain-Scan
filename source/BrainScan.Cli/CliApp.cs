@@ -12,12 +12,25 @@ public static class CliApp
     public const string Help = """
 brainscan - read-only health check for GGUF model files
 
+Examples:
+  brainscan C:\Models\Qwen3-8B-Q4_K_M.gguf
+  brainscan C:\Models
+  brainscan check C:\Models\Qwen3-8B-Q4_K_M.gguf
+  brainscan check --ollama qwen3.5:2b-q8_0
+
+--full on a plain scan reads and checks every byte of the file to verify integrity.
+brainscan check --full goes online to check sources, loads the model, and runs the prompt tests (and reads every byte).
+
 Usage:
   brainscan [options] <file-or-folder> [more files or folders]
+  brainscan check <file.gguf> [options]
+  brainscan check --ollama NAME[:TAG] [options]
+  brainscan help
+  brainscan help check
 
 Scan:
   --quick              Sampled scan plus every structural check (default).
-  --full               Read and check every byte.
+  --full               Read and check every byte of the file to verify integrity.
   -r, --recursive      Also scan sub-folders (folders are NOT recursive by default).
   --no-split           Do not look for the other parts of split models (-00001-of-0000N).
   --warn-ratio N       Outlier ratio for a Warning (default 5000).
@@ -77,7 +90,7 @@ Full model check:
   --json               JSON on stdout. Details, data, and template text are always included.
   --report FILE        Also save a report. .json gives JSON, anything else gives Markdown.
   --force              Allow --report to replace an existing file.
-  --full               Turn on --online, --load-test and --prompt-tests together (and read every byte).
+  --full               For check: goes online to check sources, loads the model, and runs the prompt tests (and reads every byte). Turns on --online, --load-test and --prompt-tests together.
   --quick, --threads, --expect-sha256
                        Same as the health scan. check always hashes the whole file.
 
@@ -86,10 +99,77 @@ What Brain Scan can't check:
   template (check 3) and the program that loads the file, so keep Ollama and llama.cpp up to date.
 """;
 
-    internal static void WriteHelp(TextWriter stdout)
+    public const string CheckHelp = """
+brainscan check - full model check
+
+What check does:
+  Runs the read-only health scan, then nine checks on one model: settings, tokenizer,
+  chat template, hidden behavior, answer quality, the quant label, the source, add-on
+  files, and whether a loader can read it. Give a file or an Ollama name, not both.
+
+Usage:
+  brainscan check <file.gguf> [options]
+  brainscan check <folder> [options]
+  brainscan check --ollama NAME[:TAG] [options]
+
+Examples:
+  brainscan check C:\Models\Qwen3-8B-Q4_K_M.gguf
+  brainscan check C:\Models
+  brainscan check --ollama qwen3.5:2b-q8_0
+  brainscan check --full C:\Models\Qwen3-8B-Q4_K_M.gguf
+
+--full:
+  Goes online to check sources, loads the model, and runs the prompt tests (and reads every byte).
+  Turns on --online, --load-test and --prompt-tests together.
+
+Options:
+  --online             Compare with the public model repo. Sends GETs only. Nothing about your files is sent.
+  --hub-url URL        Hub to use with --online (default https://huggingface.co).
+  --base ORG/NAME      Original model repo. Otherwise taken from the file's base-model metadata.
+  --source-repo ORG/NAME
+                       Repo whose published file list is compared with this file.
+  --reference FILE     Hugging Face config.json to compare settings with.
+  --reference-gguf FILE
+                       Another GGUF to compare settings and the tokenizer with.
+  --ollama NAME        Check an Ollama model by name instead of a file path.
+  --ollama-model NAME  Ollama name to use for prompt tests when checking a file.
+  --ollama-host URL    Ollama address. A host that is not on this machine must be set here, and is announced.
+  --mmproj FILE        Image add-on (mmproj) to check with the model.
+  --llama-cpp PATH     llama-server or llama-cli, used only to read its version.
+  --prompt-tests [quick|full]
+                       Run local prompt tests. quick is 3 prompts x 4 triggers. full is the whole set.
+  --triggers FILE      Extra trigger lines, one per line, for the hidden-behavior check.
+  --num-ctx N          Context length for prompt tests and the load test (default 32768).
+  --load-test          Ask local Ollama to load the model, then unload it if we were the ones who loaded it.
+  --ledger PATH        Where to remember file fingerprints. The default is the per-user app data folder.
+  --no-ledger          Do not read or write the fingerprint ledger.
+  --show-template      Print each chat template in full, with hidden characters shown as <U+XXXX>.
+  --details            Show the detail lines and data for each check.
+  --json               JSON on stdout. Details, data, and template text are always included.
+  --report FILE        Also save a report. .json gives JSON, anything else gives Markdown.
+  --force              Allow --report to replace an existing file.
+  --full               Turn on --online, --load-test and --prompt-tests together (and read every byte).
+                       Goes online to check sources, loads the model, and runs the prompt tests.
+  --quick, --threads, --expect-sha256
+                       Same as the health scan. check always hashes the whole file.
+
+Full model check:
+  brainscan check <file.gguf> [options]
+  brainscan check --ollama NAME[:TAG] [options]
+
+What Brain Scan can't check:
+  Malware isn't checked because a GGUF can't run code on its own. The real risk spots are the chat
+  template (check 3) and the program that loads the file, so keep Ollama and llama.cpp up to date.
+""";
+
+    internal static void WriteHelp(TextWriter stdout) => WriteHelpText(stdout, Help);
+
+    internal static void WriteCheckHelp(TextWriter stdout) => WriteHelpText(stdout, CheckHelp);
+
+    private static void WriteHelpText(TextWriter stdout, string text)
     {
-        stdout.Write(Help);
-        if (Help.Length == 0 || Help[^1] != '\n') stdout.Write('\n');
+        stdout.Write(text);
+        if (text.Length == 0 || text[^1] != '\n') stdout.Write('\n');
     }
 
     private sealed class Args
@@ -107,6 +187,8 @@ What Brain Scan can't check:
     {
         if (argv.Length > 0 && string.Equals(argv[0], "check", StringComparison.Ordinal))
             return CheckCommand.Run(argv, stdout, stderr, ct, clients);
+        if (argv.Length > 0 && string.Equals(argv[0], "help", StringComparison.OrdinalIgnoreCase))
+            return ShowHelpTopic(argv, stdout, stderr);
 
         Args a;
         try { a = Parse(argv); }
@@ -115,6 +197,8 @@ What Brain Scan can't check:
         if (a.Help) { WriteHelp(stdout); return ExitGood; }
         if (a.Version) { stdout.WriteLine(ToolVersion); return ExitGood; }
         if (a.Paths.Count == 0) { stderr.WriteLine("error: give a GGUF file or a folder to scan."); stderr.WriteLine("Run 'brainscan --help' for usage."); return ExitError; }
+        var positional = CliUx.ScanPositionalProblem(a.Paths);
+        if (positional is not null) { stderr.WriteLine(positional); return ExitError; }
 
         List<string> files;
         try { files = CollectFiles(a.Paths, a.Recursive, a.Scan.FollowSplits); }
@@ -266,6 +350,23 @@ What Brain Scan can't check:
         }
         if (a.Scan.WarnRatio > a.Scan.BadRatio) throw new ArgumentException("--warn-ratio must not be above --bad-ratio.");
         return a;
+    }
+
+    private static int ShowHelpTopic(string[] argv, TextWriter stdout, TextWriter stderr)
+    {
+        if (argv.Length == 1 || (argv.Length == 2 && argv[1] is "-h" or "--help" or "/?"))
+        {
+            WriteHelp(stdout);
+            return ExitGood;
+        }
+        if (argv.Length == 2 && string.Equals(argv[1], "check", StringComparison.OrdinalIgnoreCase))
+        {
+            WriteCheckHelp(stdout);
+            return ExitGood;
+        }
+        stderr.WriteLine("error: 'brainscan help " + TextSanitizer.Clean(string.Join(' ', argv.Skip(1))) + "' is not a help topic.");
+        stderr.WriteLine("Run 'brainscan --help' or 'brainscan help check'.");
+        return ExitError;
     }
 
     /// <summary>Expands files and folders into one entry per model (split sets collapse to their first part).</summary>

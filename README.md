@@ -9,6 +9,34 @@ parts of split models, and files whose quant label does not match what is actual
 
 One small self-contained binary for Windows and Linux. No Python and no runtime install.
 
+## Quick Start (Windows)
+
+Scan one model file:
+
+```powershell
+brainscan C:\Models\Qwen3-8B-Q4_K_M.gguf
+```
+
+Scan every GGUF in a folder (not its sub-folders):
+
+```powershell
+brainscan C:\Models
+```
+
+Run the full model check on a file, or on a model that is already in Ollama:
+
+```powershell
+brainscan check C:\Models\Qwen3-8B-Q4_K_M.gguf
+brainscan check --ollama qwen3.5:2b-q8_0
+```
+
+`--full` means two different things:
+
+- A plain scan (`brainscan --full C:\Models\Qwen3-8B-Q4_K_M.gguf`) reads and checks every byte of the file to verify integrity.
+- `brainscan check --full` goes online to check sources, loads the model, and runs the prompt tests (and reads every byte).
+
+`brainscan --help` lists every option. `brainscan check --help` lists only the check options.
+
 ```text
 $ brainscan models/
 Verdict        Size  Tensors       Read     Time  Model
@@ -97,7 +125,7 @@ brainscan [options] <file-or-folder> [more files or folders]
 | Option | What it does |
 |---|---|
 | `--quick` | Default. Every structural check plus sampled windows of every tensor (about 1 MB per tensor). |
-| `--full` | Read and check every byte. |
+| `--full` | Read and check every byte of the file to verify integrity. |
 | `-r`, `--recursive` | Also scan sub-folders. Folders are **not** recursive by default. |
 | `--no-split` | Scan one part of a split model on its own instead of the whole set. |
 | `--warn-ratio N` | Outlier ratio that raises a Warning (default 5000). |
@@ -264,7 +292,7 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 | `--json` | JSON on stdout. Details, data, and template text are always included. |
 | `--report FILE` | Also save a report. `.json` gives JSON, anything else gives Markdown. |
 | `--force` | Allow `--report` to replace an existing file. |
-| `--full` | Turns on `--online`, `--load-test` and `--prompt-tests` together, and reads every byte. For a standalone GGUF file that is not in Ollama, Brain Scan creates a temporary Ollama model (`brainscan-tmp-XXXXXXXX`) for the prompt tests and the load test, then unloads and removes it, also on Ctrl-C. If another model is already loaded in Ollama, the temporary model is not created and those checks say so. |
+| `--full` | Goes online to check sources, loads the model, and runs the prompt tests (and reads every byte). Turns on `--online`, `--load-test` and `--prompt-tests` together. For a standalone GGUF file that is not in Ollama, Brain Scan creates a temporary Ollama model (`brainscan-tmp-XXXXXXXX`) for the prompt tests and the load test, then unloads and removes it, also on Ctrl-C. If another model is already loaded in Ollama, the temporary model is not created and those checks say so. |
 | `--quick`, `--threads N`, `--expect-sha256 HEX` | Same as the health scan. `check` always hashes the whole file. |
 
 **Exit codes.** 0 the overall result is GOOD, 1 WARNING, 2 BAD, 3 error (bad arguments, file not found, unreadable file, cancelled). A check that was not run does not change the code. The overall result is the worst of the file-health verdict and the nine checks.
@@ -355,7 +383,9 @@ normal value of 0.3 can look like 150,000x; the absolute floor keeps those from 
 **Quick vs full.** Quick mode reads every header and runs every structural check, scans the end of
 the file for zeros, and reads about 1 MB from each tensor in 8 evenly spaced windows (small tensors are
 read whole). It is fast even on very large models. A problem in a part it did not read can be missed;
-use `--full` when it matters.
+use `--full` when it matters. That `--full` is the health scan: it reads and checks every byte of the
+file to verify integrity. `brainscan check --full` is different: it goes online to check sources, loads
+the model, and runs the prompt tests (and reads every byte).
 
 ## Supported tensor types
 

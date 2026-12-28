@@ -69,7 +69,31 @@ public static class OllamaModels
     internal static string NotFoundMessage(string api, IReadOnlyList<string> roots)
     {
         var where = roots.Count == 0 ? "(none)" : string.Join("; ", roots);
-        return "Ollama model '" + api + "' was not found. Searched: " + where + ".";
+        var msg = new StringBuilder();
+        msg.Append("Ollama model '").Append(api).Append("' was not found. Searched: ").Append(where).Append('.');
+        var names = new List<string>();
+        foreach (var root in roots)
+        {
+            if (OllamaNameIndex.TryListModelNames(root, out var listed))
+                names.AddRange(listed);
+        }
+        var suggestions = OllamaNameIndex.SuggestModelNames(api, names);
+        if (suggestions.Count > 0)
+        {
+            msg.AppendLine();
+            msg.Append("Closest installed models:");
+            foreach (var name in suggestions)
+            {
+                msg.AppendLine();
+                msg.Append("  ").Append(name);
+            }
+        }
+        else
+        {
+            msg.AppendLine();
+            msg.Append("Run 'ollama list' to see installed models.");
+        }
+        return msg.ToString();
     }
 
     public static Resolved Resolve(CheckOptions options)

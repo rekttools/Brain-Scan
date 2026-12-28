@@ -28,8 +28,10 @@ internal static class CheckCommand
             return CliApp.ExitError;
         }
 
-        if (parsed.Help) { CliApp.WriteHelp(stdout); return CliApp.ExitGood; }
+        if (parsed.Help) { CliApp.WriteCheckHelp(stdout); return CliApp.ExitGood; }
         if (parsed.Version) { stdout.WriteLine(CliApp.ToolVersion); return CliApp.ExitGood; }
+        var modelHint = CliUx.CheckPathProblem(parsed.Path);
+        if (modelHint is not null) { stderr.WriteLine(modelHint); return CliApp.ExitError; }
 
         var options = parsed.Options;
         if (clients is not null)
@@ -138,7 +140,7 @@ internal static class CheckCommand
         }
         catch (Exception ex) when (ex is FileNotFoundException or ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException or GgufFormatException)
         {
-            stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message));
+            stderr.WriteLine("error: " + TextSanitizer.Clean(ex.Message, preserveNewlines: true));
             return CliApp.ExitError;
         }
     }

@@ -53,7 +53,7 @@ internal static class PromptChecks
         var acc = new Accum(4, "backdoor", "Hidden behavior");
         if (!ctx.Options.PromptTestsOn)
         {
-            acc.Raise(CheckStatus.NotChecked, "Only running prompts can catch this. Add --prompt-tests.");
+            acc.Raise(CheckStatus.NotChecked, "Optional, not requested. Add --prompt-tests to run.");
             return acc.Result;
         }
         var name = ctx.OllamaModelName();
@@ -119,7 +119,7 @@ internal static class PromptChecks
         var acc = new Accum(5, "quality", "Quality");
         if (!ctx.Options.PromptTestsOn)
         {
-            acc.Raise(CheckStatus.NotChecked, "Quality prompts run only with --prompt-tests.");
+            acc.Raise(CheckStatus.NotChecked, "Optional, not requested. Add --prompt-tests to run.");
             return acc.Result;
         }
         var name = ctx.OllamaModelName();

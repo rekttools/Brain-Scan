@@ -16,12 +16,40 @@ if (!Console.IsOutputRedirected && !Console.IsErrorRedirected)
 bool machine = rest.Any(a => a is "--json" or "-q" or "--quiet");
 bool shown = !noBanner && RektBanner.TryWriteToConsole("brain scan", CliApp.ToolVersion + "  (read-only; offline unless you add --online)", machine);
 if (shown) Console.Out.WriteLine();
-int code = (shown && rest.Contains("--version")) ? CliApp.ExitGood : CliApp.Run(rest, Console.Out, Console.Error, cts.Token);
+
+// rest already dropped --no-banner and --pause. Count 1 means this process owns the console.
+bool doubleClick = CliUx.ShouldShowDoubleClickQuickstart(
+    rest.Length,
+    OperatingSystem.IsWindows(),
+    CliUx.WindowsConsoleProcessCount(),
+    Console.IsInputRedirected,
+    Console.IsOutputRedirected,
+    Console.IsErrorRedirected);
+
+int code;
+bool waitedForKey = false;
+if (doubleClick)
+{
+    Console.Out.Write(CliUx.DoubleClickQuickstart);
+    Console.Out.WriteLine();
+    Console.Out.Write(CliUx.PressAnyKeyToClose);
+    Console.Out.Flush();
+    try { Console.ReadKey(intercept: true); } catch { }
+    Console.Out.WriteLine();
+    code = CliApp.ExitError;
+    waitedForKey = true;
+}
+else
+    code = (shown && rest.Contains("--version")) ? CliApp.ExitGood : CliApp.Run(rest, Console.Out, Console.Error, cts.Token);
+
 if (pause && !Console.IsInputRedirected && !Console.IsOutputRedirected)
 {
-    Console.Out.WriteLine();
-    Console.Out.Write("Press Enter to close...");
-    Console.Out.Flush();
-    try { Console.ReadLine(); } catch { }
+    if (!waitedForKey)
+    {
+        Console.Out.WriteLine();
+        Console.Out.Write("Press Enter to close...");
+        Console.Out.Flush();
+        try { Console.ReadLine(); } catch { }
+    }
 }
 return code;

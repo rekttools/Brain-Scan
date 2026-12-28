@@ -67,6 +67,123 @@ public sealed class OllamaNameIndex
         return file + " " + NotInManifest;
     }
 
+    /// <summary>
+    /// Model names from manifest paths under <paramref name="modelsRoot"/>/manifests. Does not read blob files
+    /// and does not start Ollama. False when the folder cannot be read. An empty list with true means nothing is installed there.
+    /// </summary>
+    public static bool TryListModelNames(string modelsRoot, out IReadOnlyList<string> names)
+    {
+        var found = new List<string>();
+        names = found;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(modelsRoot)) return false;
+            // A file cannot be listed. A missing folder is an empty install, not a read failure.
+            if (File.Exists(modelsRoot)) { names = Array.Empty<string>(); return false; }
+            string manifests;
+            try { manifests = Path.Combine(modelsRoot, "manifests"); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            { names = Array.Empty<string>(); return false; }
+            if (!Directory.Exists(manifests)) return true;
+            var eo = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            };
+            foreach (var file in Directory.EnumerateFiles(manifests, "*", eo))
+            {
+                if (found.Count >= 4000) break;
+                string rel;
+                try { rel = Path.GetRelativePath(manifests, file); }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+                var parts = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                var name = NameFor(parts);
+                if (name.Length == 0 || name.Length > 200) continue;
+                if (TextSanitizer.ContainsBadControlOrBidi(name, allowNewlines: false)) continue;
+                found.Add(name);
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            names = Array.Empty<string>();
+            return false;
+        }
+    }
+
+    /// <summary>Same base name first, then close spellings. Exact matches are left out. Never loads a model.</summary>
+    public static IReadOnlyList<string> SuggestModelNames(string requested, IEnumerable<string> installed, int limit = 5)
+    {
+        var result = new List<string>();
+        if (limit < 1 || string.IsNullOrWhiteSpace(requested)) return result;
+        var want = requested.Trim();
+        int wantColon = want.LastIndexOf(':');
+        var wantBase = wantColon > 0 ? want[..wantColon] : want;
+        var same = new List<string>();
+        var close = new List<(int Score, string Name)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in installed)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || !seen.Add(raw)) continue;
+            if (string.Equals(raw, want, StringComparison.OrdinalIgnoreCase)) continue;
+            int colon = raw.LastIndexOf(':');
+            var baseName = colon > 0 ? raw[..colon] : raw;
+            if (string.Equals(baseName, wantBase, StringComparison.OrdinalIgnoreCase))
+            {
+                same.Add(raw);
+                continue;
+            }
+            int score = Math.Min(EditDistance(want, raw), EditDistance(wantBase, baseName));
+            int allowed = Math.Max(2, Math.Min(want.Length, raw.Length) / 4);
+            if (score <= allowed) close.Add((score, raw));
+        }
+        same.Sort(StringComparer.OrdinalIgnoreCase);
+        close.Sort((a, b) =>
+        {
+            int byScore = a.Score.CompareTo(b.Score);
+            return byScore != 0 ? byScore : StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
+        });
+        foreach (var name in same)
+        {
+            if (result.Count >= limit) break;
+            result.Add(name);
+        }
+        foreach (var item in close)
+        {
+            if (result.Count >= limit) break;
+            result.Add(item.Name);
+        }
+        return result;
+    }
+
+    private static int EditDistance(string left, string right)
+    {
+        if (string.Equals(left, right, StringComparison.OrdinalIgnoreCase)) return 0;
+        if (left.Length > 128 || right.Length > 128) return 99;
+        var a = left.ToLowerInvariant();
+        var b = right.ToLowerInvariant();
+        var prev = new int[b.Length + 1];
+        var cur = new int[b.Length + 1];
+        for (int j = 0; j <= b.Length; j++) prev[j] = j;
+        for (int i = 1; i <= a.Length; i++)
+        {
+            cur[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                int del = prev[j] + 1;
+                int ins = cur[j - 1] + 1;
+                int sub = prev[j - 1] + cost;
+                int best = del < ins ? del : ins;
+                cur[j] = sub < best ? sub : best;
+            }
+            (prev, cur) = (cur, prev);
+        }
+        return prev[b.Length];
+    }
+
     /// <summary>The display name of a manifest file given its path parts under manifests/ (registry, namespace, model, tag).</summary>
     public static string NameFor(IReadOnlyList<string> parts)
     {

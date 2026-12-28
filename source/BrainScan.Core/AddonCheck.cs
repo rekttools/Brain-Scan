@@ -23,7 +23,7 @@ internal static class AddonCheck
         if (path is null)
         {
             if (string.IsNullOrWhiteSpace(acc.Result.Reason))
-                acc.Raise(CheckStatus.NotChecked, "No image add-on found; that's normal for text-only models.");
+                acc.Raise(CheckStatus.NotChecked, "No image add-on found; that's normal for text-only models. Not a failure.");
             return acc.Result;
         }
 

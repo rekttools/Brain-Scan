@@ -36,7 +36,7 @@ internal static class SourceCheck
 
         bool ledgerRan = false;
         if (ctx.Options.NoLedger)
-            acc.Raise(CheckStatus.NotChecked, "Change history was not recorded (--no-ledger).");
+            acc.Raise(CheckStatus.NotChecked, "Change history was not recorded (--no-ledger). Not a failure.");
         else
             ledgerRan = UpdateLedger(ctx, acc);
 
@@ -49,7 +49,7 @@ internal static class SourceCheck
         }
         else
         {
-            acc.Raise(CheckStatus.NotChecked, "Couldn't check offline. Run again with --online to compare with the original maker's files.");
+            acc.Raise(CheckStatus.NotChecked, "Optional, not requested. Couldn't check offline. Run again with --online to compare with the original maker's files.");
             acc.Data("uploader", "not-checked");
         }
 
