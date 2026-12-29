@@ -3,7 +3,7 @@ using BrainScan.Tests;
 
 // Minimal dependency-free test runner (no NuGet packages needed).
 //   BrainScan.Tests                 run all tests
-//   BrainScan.Tests --write-fixtures <dir>   write the QA fixture set
+//   BrainScan.Tests --write-fixtures <dir>   write the committed fixture set
 if (args.Length == 2 && args[0] == "--write-fixtures")
 {
     Directory.CreateDirectory(args[1]);

@@ -19,7 +19,7 @@ public static partial class Tests
     }
 
     // concurrent status updates, timer ticks, Stop/Resume and Dispose finish without deadlock.
-    public static void RedTeam0211_RT16_SpinnerConcurrencyNoDeadlock()
+    public static void Regression0211_RT16_SpinnerConcurrencyNoDeadlock()
     {
         var sink = new StringWriter();
         var spinner = new LiveSpinner(TextWriter.Synchronized(sink), enabled: true, braille: true);
@@ -62,7 +62,7 @@ public static partial class Tests
     }
 
     // folder --full gives each file its own temporary model and never changes the caller's options.
-    public static void RedTeam0211_RT17_FolderFullUsesSeparateTempModelPerFile()
+    public static void Regression0211_RT17_FolderFullUsesSeparateTempModelPerFile()
     {
         var dir = Dir("rt0211-folder");
         var a = Tiny(); a.Str("general.name", "model-a");
@@ -102,7 +102,7 @@ public static partial class Tests
     }
 
     // cancellation reaches ollama create and the temp dir is cleaned up.
-    public static void RedTeam0211_RT18_CancelDuringCreateCleansUp()
+    public static void Regression0211_RT18_CancelDuringCreateCleansUp()
     {
         var path = SaveTiny("rt0211-cancel");
         var before = Directory.GetDirectories(Path.GetTempPath(), "brainscan-tmp-*").ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -138,7 +138,7 @@ public static partial class Tests
     }
 
     // empty folder with --json prints [], and folder JSON stays valid when one model fails.
-    public static void RedTeam0211_RT19_EmptyFolderJsonIsEmptyArray()
+    public static void Regression0211_RT19_EmptyFolderJsonIsEmptyArray()
     {
         var dir = Dir("rt0211-empty");
         var (code, stdout, stderr) = CheckCli0210(Clients0210(), "check", dir, "--json");
@@ -161,7 +161,7 @@ public static partial class Tests
     }
 
     // a path with a newline or carriage return is rejected before the Modelfile is written.
-    public static void RedTeam0211_RT20_ControlCharsInPathRejected()
+    public static void Regression0211_RT20_ControlCharsInPathRejected()
     {
         int tested = 0;
         foreach (var bad in new[] { "\n", "\r", "\t" })

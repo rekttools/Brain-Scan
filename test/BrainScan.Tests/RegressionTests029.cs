@@ -19,7 +19,7 @@ public static partial class Tests
     }
 
     // raw labels, progress, error and -q lines are sanitized
-    public static void RedTeam029_RT01_RawLabelsAndConsoleLinesSanitized()
+    public static void Regression029_RT01_RawLabelsAndConsoleLinesSanitized()
     {
         var r = ScanBytes(new string('a', 70) + "\u202Eevil.gguf", Fixtures.Good().Build());
         var txt = ReportWriter.Text(new[] { r }, details: false);
@@ -42,7 +42,7 @@ public static partial class Tests
     }
 
     // left-hand concatenation before 'in' is never treated as a routine delimiter
-    public static void RedTeam029_RT02_LeftConcatenationBeforeInFlagged()
+    public static void Regression029_RT02_LeftConcatenationBeforeInFlagged()
     {
         foreach (var bad in new[]
         {
@@ -72,7 +72,7 @@ public static partial class Tests
     }
 
     // reversed equality, !=, not in, and aliases from loop variables / message aliases
-    public static void RedTeam029_RT03_ReversedComparisonsAndLoopAliasesFlagged()
+    public static void Regression029_RT03_ReversedComparisonsAndLoopAliasesFlagged()
     {
         foreach (var bad in new[]
         {
@@ -105,7 +105,7 @@ public static partial class Tests
     }
 
     // the ledger stores no full local paths, keeps file names and Ollama model names, and still recognises files
-    public static void RedTeam029_RT06_LedgerStoresNoFullPaths()
+    public static void Regression029_RT06_LedgerStoresNoFullPaths()
     {
         var dir = Dir("rt029-ledger-model");
         var path = Write("tiny.gguf", Tiny().Build(), dir);
@@ -138,7 +138,7 @@ public static partial class Tests
     }
 
     // with --force a 0-byte empty file is not treated as a Brain Scan report
-    public static void RedTeam029_RT12_ForceRefusesEmptyFile()
+    public static void Regression029_RT12_ForceRefusesEmptyFile()
     {
         var dir = Dir("rt029-guard");
         var modelDir = Dir("rt029-guard-model");
@@ -152,7 +152,7 @@ public static partial class Tests
     }
 
     // context-menu commands keep quotes intact for drive roots and use the full conhost.exe path
-    public static void RedTeam029_RT13_RT14_ContextMenuCommands()
+    public static void Regression029_RT13_RT14_ContextMenuCommands()
     {
         var inst = Path.Combine(RepoRoot029(), "installer", "install-context-menu.ps1");
         var text = File.ReadAllText(inst);
@@ -188,7 +188,7 @@ public static partial class Tests
     }
 
     // --pause never writes into redirected stdout, and Program.cs ends with a newline
-    public static void RedTeam029_RT15_PauseGuardedAndTrailingNewline()
+    public static void Regression029_RT15_PauseGuardedAndTrailingNewline()
     {
         var prog = Path.Combine(RepoRoot029(), "source", "BrainScan.Cli", "Program.cs");
         var text = File.ReadAllText(prog);
@@ -209,7 +209,7 @@ public static partial class Tests
         True(doc.RootElement.ValueKind == JsonValueKind.Object, "stdout is pure JSON");
     }
 
-    public static void RedTeam029_ReadmeHasContextMenuCommands()
+    public static void Regression029_ReadmeHasContextMenuCommands()
     {
         var readme = File.ReadAllText(Path.Combine(RepoRoot029(), "README.md"));
         True(readme.Contains("powershell -ExecutionPolicy Bypass -File .\\install-context-menu.ps1", StringComparison.Ordinal), "install command in README");

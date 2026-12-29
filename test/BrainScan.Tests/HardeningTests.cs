@@ -10,7 +10,7 @@ namespace BrainScan.Tests;
 public static partial class Tests
 {
     // Output sanitization (ANSI, C1, bidi, zero-width, Markdown) & tensor control-char detection
-    public static void RedTeam028_RT01_OutputSanitizationAndTensorControlChars()
+    public static void Hardening028_RT01_OutputSanitizationAndTensorControlChars()
     {
         var nasty = "safe\u001b[31mred\u009b2J\u202ebidi\u200bzw![img](https://evil.test/p.png)<script>x</script>";
         var clean = TextSanitizer.Clean(nasty);
@@ -43,7 +43,7 @@ public static partial class Tests
     }
 
     // Compound literals containing <think>/<tool_response> cannot bypass == or startswith
-    public static void RedTeam028_RT02_CompoundReasoningLiteralsBlockedForEqAndStartswith()
+    public static void Hardening028_RT02_CompoundReasoningLiteralsBlockedForEqAndStartswith()
     {
         CheckResult Tpl(string dir, string extra)
         {
@@ -76,7 +76,7 @@ public static partial class Tests
     }
 
     // Jinja trigger variants (aliases, parens, is containing, .find, .get, loop var) are caught
-    public static void RedTeam028_RT03_JinjaTriggerVariantsCaught()
+    public static void Hardening028_RT03_JinjaTriggerVariantsCaught()
     {
         CheckResult Tpl(string dir, string tpl)
         {
@@ -103,7 +103,7 @@ public static partial class Tests
     }
 
     // --online HTTP hardening (HTTPS-only non-loopback, no redirects, response size cap, strict repo IDs, no ForceGood downgrade)
-    public static void RedTeam028_RT04_OnlineHttpAndHubHardening()
+    public static void Hardening028_RT04_OnlineHttpAndHubHardening()
     {
         // HTTPS enforcement
         HttpHubClient.ValidateHubUrl("https://huggingface.co");
@@ -163,7 +163,7 @@ public static partial class Tests
     }
 
     // Plain offline file check skips local Ollama HTTP and loader subprocesses
-    public static void RedTeam028_RT05_OfflineCheckSkipsLocalProbes()
+    public static void Hardening028_RT05_OfflineCheckSkipsLocalProbes()
     {
         var path = SaveTiny("rt05-offline");
         var report = ModelChecker.Run(path, new CheckOptions { NoLedger = true }, null, CancellationToken.None);
@@ -173,7 +173,7 @@ public static partial class Tests
     }
 
     // Ledger size cap (>16 MB refused without overwriting)
-    public static void RedTeam028_RT06_LedgerSizeCap()
+    public static void Hardening028_RT06_LedgerSizeCap()
     {
         var dir = Dir("rt06-ledger");
         var ledgerPath = Path.Combine(dir, "big-ledger.json");
@@ -187,7 +187,7 @@ public static partial class Tests
     }
 
     // Ollama manifest digest strict hex & hf.co traversal rejection
-    public static void RedTeam028_RT08_OllamaDigestAndPathTraversalRejected()
+    public static void Hardening028_RT08_OllamaDigestAndPathTraversalRejected()
     {
         True(!OllamaModels.TryMap("hf.co/user/../evil:latest", out _, out _, out _), "hf.co .. rejected");
         True(!OllamaModels.TryMap("hf.co/user/repo:../bad", out _, out _, out _), "hf.co tag .. rejected");
@@ -205,7 +205,7 @@ public static partial class Tests
     }
 
     // Appended payload hidden behind >64 KB of zero padding is caught
-    public static void RedTeam028_RT09_ZeroPaddedTrailingPayloadCaught()
+    public static void Hardening028_RT09_ZeroPaddedTrailingPayloadCaught()
     {
         var dir = Dir("rt09-trailing");
         var p = Path.Combine(dir, "padded.gguf");
@@ -224,7 +224,7 @@ public static partial class Tests
     }
 
     // Lookup-table skips/unsupported types are noted explicitly, never silently ignored
-    public static void RedTeam028_RT10_LookupTableSkipIsNoted()
+    public static void Hardening028_RT10_LookupTableSkipIsNoted()
     {
         var w = Tiny();
         // Add a Q8_0 rope_factors tensor (unsupported float lookup-table type -> must record a 'not checked' note)
@@ -237,7 +237,7 @@ public static partial class Tests
     }
 
     // Dynamic Markdown fence prevents breakout when template contains triple backticks
-    public static void RedTeam028_RT11_DynamicMarkdownFence()
+    public static void Hardening028_RT11_DynamicMarkdownFence()
     {
         var w = Tiny();
         SetTemplate(w, ChatMl + "```\n![evil](https://evil.test/x.png)\n```\n");
@@ -247,7 +247,7 @@ public static partial class Tests
     }
 
     // OutputGuard --force refuses overwriting unrelated non-report files
-    public static void RedTeam028_RT12_OutputGuardRefusesUnrelatedOverwrite()
+    public static void Hardening028_RT12_OutputGuardRefusesUnrelatedOverwrite()
     {
         var dir = Dir("rt12-guard");
         var modelDir = Dir("rt12-model");
@@ -262,7 +262,7 @@ public static partial class Tests
     }
 
     // Added scope: --pause flag in --help and accepted cleanly + Explorer context-menu scripts present
-    public static void RedTeam028_PauseFlagAndContextMenuScripts()
+    public static void Hardening028_PauseFlagAndContextMenuScripts()
     {
         var (code, helpOut, _) = Cli("--help");
         Eq(0, code, "help exit 0");

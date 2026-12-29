@@ -186,7 +186,7 @@ public static class Fixtures
         return list.ToArray();
     }
 
-    /// <summary>The fixture set committed under test/fixtures for manual QA runs.</summary>
+    /// <summary>The fixture set committed under test/fixtures for manual verification runs.</summary>
     public static IEnumerable<(string Name, byte[] Data)> All()
     {
         yield return ("good-mixed-Q8_0.gguf", Good().Build());
