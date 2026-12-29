@@ -21,22 +21,20 @@ internal sealed class TempOllamaModel
         var hex = sha256.Trim().ToLowerInvariant();
         foreach (var root in OllamaModels.Roots(options))
         {
-            var manifests = Path.Combine(root, "manifests");
-            if (!Directory.Exists(manifests)) continue;
-            var eo = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(manifests, "*", eo).ToList(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
-            foreach (var file in files)
+            List<OllamaNameIndex.ManifestHit> hits;
+            try { hits = OllamaNameIndex.EnumerateManifests(root).ToList(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var hit in hits)
             {
                 try
                 {
-                    var fi = new FileInfo(file);
-                    if (fi.Length == 0 || fi.Length > 1L << 20) continue;
-                    var text = File.ReadAllText(file);
+                    using var fs = new FileStream(hit.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    if (fs.Length == 0 || fs.Length > OllamaNameIndex.MaxManifestBytes) continue;
+                    using var reader = new StreamReader(fs);
+                    var text = reader.ReadToEnd();
                     if (!text.Contains(hex, StringComparison.OrdinalIgnoreCase)) continue;
-                    var parts = Path.GetRelativePath(manifests, file).Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length < 2) continue;
-                    return OllamaNameIndex.NameFor(parts);
+                    if (hit.Parts.Length < 2) continue;
+                    return OllamaNameIndex.NameFor(hit.Parts);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }

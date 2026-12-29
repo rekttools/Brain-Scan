@@ -80,6 +80,9 @@ internal sealed class ModelData
     public string? OllamaApiName { get; init; }
     public string? OllamaTemplate { get; init; }
     public string? OllamaSystem { get; init; }
+    public IReadOnlyList<string> OllamaTemplates { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> OllamaSystems { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<(string Source, string Text)> ExtraTexts { get; init; } = Array.Empty<(string, string)>();
     public string? OllamaProjector { get; init; }
     public string? OllamaSourceRepo { get; init; }
     public string DisplayName => Health.DisplayName;

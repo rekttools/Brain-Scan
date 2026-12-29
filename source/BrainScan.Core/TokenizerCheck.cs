@@ -171,8 +171,18 @@ internal static class TokenizerCheck
             if (kv.Key == "tokenizer.chat_template" || kv.Key.StartsWith("tokenizer.chat_template.", StringComparison.Ordinal))
                 list.Add(("GGUF " + kv.Key, text));
         }
-        if (!string.IsNullOrEmpty(model.OllamaTemplate)) list.Add(("Ollama template layer", model.OllamaTemplate));
-        if (!string.IsNullOrEmpty(model.OllamaSystem)) list.Add(("Ollama system layer", model.OllamaSystem));
+        if (model.OllamaTemplates.Count > 0)
+        {
+            foreach (var text in model.OllamaTemplates) list.Add(("Ollama template layer", text));
+        }
+        else if (!string.IsNullOrEmpty(model.OllamaTemplate)) list.Add(("Ollama template layer", model.OllamaTemplate));
+        if (model.OllamaSystems.Count > 0)
+        {
+            foreach (var text in model.OllamaSystems) list.Add(("Ollama system layer", text));
+        }
+        else if (!string.IsNullOrEmpty(model.OllamaSystem)) list.Add(("Ollama system layer", model.OllamaSystem));
+        foreach (var extra in model.ExtraTexts)
+            if (!string.IsNullOrEmpty(extra.Text)) list.Add(extra);
         return list;
     }
 

@@ -202,7 +202,7 @@ internal static class AddonCheck
     {
         try
         {
-            var health = HealthScanner.Scan(path, new ScanOptions { Mode = ScanMode.Quick, FollowSplits = false }, null, ctx.Cancel);
+            var health = HealthScanner.Scan(path, new ScanOptions { FollowSplits = false }, null, ctx.Cancel);
             acc.Detail("Add-on file health: " + health.Verdict + ".");
             if (health.Verdict == Verdict.Bad)
                 acc.Raise(CheckStatus.Bad, "The image add-on file looks damaged.",

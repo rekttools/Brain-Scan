@@ -29,11 +29,11 @@ internal static class BinarySafety
     /// Inspects up to 64 KB of extra bytes appended after the last aligned tensor.
     /// Returns a description if a polyglot executable, archive, pickle, script, or command payload is found; null otherwise.
     /// </summary>
-    public static string? InspectTrailingBytes(string path, long offset, long extraLength)
+    public static string? InspectTrailingBytes(string path, long offset, long extraLength, bool entire = false)
     {
         if (extraLength <= 0 || offset < 0) return null;
         const int windowSize = 65536;
-        const long maxZeroScan = 64L * 1024 * 1024;
+        long maxZeroScan = entire ? extraLength : 64L * 1024 * 1024;
         var buf = new byte[windowSize];
         try
         {
@@ -51,45 +51,68 @@ internal static class BinarySafety
                 pos += n;
             }
             if (firstNonZero < 0) return null;
-            long remaining = (offset + extraLength) - firstNonZero;
-            int toRead = (int)Math.Min(remaining, windowSize);
-            int got = 0;
-            while (got < toRead)
+            long payloadEnd = offset + extraLength;
+            long cursor = firstNonZero;
+            if (!entire)
             {
-                int n = RandomAccess.Read(h, buf.AsSpan(got, toRead - got), firstNonZero + got);
-                if (n <= 0) break;
-                got += n;
+                long remaining = payloadEnd - firstNonZero;
+                int toRead = (int)Math.Min(remaining, windowSize);
+                int got = ReadPayload(h, buf, cursor, toRead);
+                if (got < 2) return null;
+                return DescribePayload(buf.AsSpan(0, got));
             }
-            if (got < 2) return null;
-            var payload = buf.AsSpan(0, got);
-
-            if (payload.Length >= 2 && payload[0] == (byte)'M' && payload[1] == (byte)'Z')
-                return "a Windows PE executable header (MZ) appended after the model weights";
-            if (payload.Length >= 4 && payload[0] == 0x7F && payload[1] == (byte)'E' && payload[2] == (byte)'L' && payload[3] == (byte)'F')
-                return "a Linux ELF executable header appended after the model weights";
-            if (payload.Length >= 4 && ((payload[0] == 0xFE && payload[1] == 0xED && payload[2] == 0xFA && payload[3] is 0xCE or 0xCF) ||
-                                        (payload[0] is 0xCE or 0xCF && payload[1] == 0xFA && payload[2] == 0xED && payload[3] == 0xFE)))
-                return "a macOS Mach-O executable header appended after the model weights";
-            if (payload.Length >= 4 && payload[0] == (byte)'P' && payload[1] == (byte)'K' && payload[2] == 0x03 && payload[3] == 0x04)
-                return "a ZIP archive (PK..) appended after the model weights (possible polyglot file)";
-            if (payload.Length >= 2 && payload[0] == 0x1F && payload[1] == 0x8B)
-                return "a GZIP archive appended after the model weights";
-            if (payload.Length >= 6 && payload[0] == 0x37 && payload[1] == 0x7A && payload[2] == 0xBC && payload[3] == 0xAF && payload[4] == 0x27 && payload[5] == 0x1C)
-                return "a 7-Zip archive appended after the model weights";
-            if (payload.Length >= 4 && payload[0] == (byte)'%' && payload[1] == (byte)'P' && payload[2] == (byte)'D' && payload[3] == (byte)'F')
-                return "a PDF document appended after the model weights (polyglot)";
-            if (payload.Length >= 2 && payload[0] == (byte)'#' && payload[1] == (byte)'!')
-                return "a script shebang (#!) appended after the model weights";
-            if (payload.Length >= 3 && payload[0] == 0x80 && payload[1] is >= 2 and <= 5)
-                return "a Python pickle stream appended after the model weights";
-
-            // Scan printable ASCII text in trailing region for embedded shell/download commands
-            var ascii = Encoding.ASCII.GetString(payload);
-            var m = TrailingTextThreat.Match(ascii);
-            if (m.Success)
-                return "an embedded shell or download command (" + m.Value.Trim() + ") appended after the model weights";
+            while (cursor < payloadEnd)
+            {
+                int toRead = (int)Math.Min(windowSize, payloadEnd - cursor);
+                int got = ReadPayload(h, buf, cursor, toRead);
+                if (got < 2) return null;
+                var hit = DescribePayload(buf.AsSpan(0, got));
+                if (hit is not null) return hit;
+                cursor += got;
+            }
         }
         catch { /* read errors are already handled by the main scanner */ }
+        return null;
+    }
+
+    private static int ReadPayload(Microsoft.Win32.SafeHandles.SafeFileHandle h, byte[] buf, long offset, int toRead)
+    {
+        int got = 0;
+        while (got < toRead)
+        {
+            int n = RandomAccess.Read(h, buf.AsSpan(got, toRead - got), offset + got);
+            if (n <= 0) break;
+            got += n;
+        }
+        return got;
+    }
+
+    private static string? DescribePayload(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length >= 2 && payload[0] == (byte)'M' && payload[1] == (byte)'Z')
+            return "a Windows PE executable header (MZ) appended after the model weights";
+        if (payload.Length >= 4 && payload[0] == 0x7F && payload[1] == (byte)'E' && payload[2] == (byte)'L' && payload[3] == (byte)'F')
+            return "a Linux ELF executable header appended after the model weights";
+        if (payload.Length >= 4 && ((payload[0] == 0xFE && payload[1] == 0xED && payload[2] == 0xFA && payload[3] is 0xCE or 0xCF) ||
+                                    (payload[0] is 0xCE or 0xCF && payload[1] == 0xFA && payload[2] == 0xED && payload[3] == 0xFE)))
+            return "a macOS Mach-O executable header appended after the model weights";
+        if (payload.Length >= 4 && payload[0] == (byte)'P' && payload[1] == (byte)'K' && payload[2] == 0x03 && payload[3] == 0x04)
+            return "a ZIP archive (PK..) appended after the model weights (possible polyglot file)";
+        if (payload.Length >= 2 && payload[0] == 0x1F && payload[1] == 0x8B)
+            return "a GZIP archive appended after the model weights";
+        if (payload.Length >= 6 && payload[0] == 0x37 && payload[1] == 0x7A && payload[2] == 0xBC && payload[3] == 0xAF && payload[4] == 0x27 && payload[5] == 0x1C)
+            return "a 7-Zip archive appended after the model weights";
+        if (payload.Length >= 4 && payload[0] == (byte)'%' && payload[1] == (byte)'P' && payload[2] == (byte)'D' && payload[3] == (byte)'F')
+            return "a PDF document appended after the model weights (polyglot)";
+        if (payload.Length >= 2 && payload[0] == (byte)'#' && payload[1] == (byte)'!')
+            return "a script shebang (#!) appended after the model weights";
+        if (payload.Length >= 3 && payload[0] == 0x80 && payload[1] is >= 2 and <= 5)
+            return "a Python pickle stream appended after the model weights";
+
+        var ascii = Encoding.ASCII.GetString(payload);
+        var m = TrailingTextThreat.Match(ascii);
+        if (m.Success)
+            return "an embedded shell or download command (" + m.Value.Trim() + ") appended after the model weights";
         return null;
     }
 

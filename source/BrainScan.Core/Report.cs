@@ -4,7 +4,7 @@ public enum Verdict { Good = 0, Warning = 1, Bad = 2 }
 
 public enum Severity { Info = 0, Warning = 1, Bad = 2 }
 
-public enum ScanMode { Quick, Full }
+public enum ScanMode { Full = 1 }
 
 /// <summary>One plain-language finding.</summary>
 public sealed record Finding(Severity Severity, string Code, string Message, string? Tensor = null, string? File = null)
@@ -34,6 +34,7 @@ public sealed class TensorReport
     public double ScaleOutlierRatio { get; set; }
     public long ZeroBlocks { get; set; }
     public long BlocksChecked { get; set; }
+    /// <summary>Always false. Every tensor is read in full. Kept so reports stay the same shape.</summary>
     public bool Sampled { get; set; }
     public bool Missing { get; set; }
     public string? Sha256 { get; set; }
@@ -79,6 +80,8 @@ public sealed class ModelReport
     public Dictionary<string, string> Info { get; } = new(StringComparer.Ordinal);
     public long TotalBytes => Files.Sum(f => f.Length);
     public long BytesRead { get; set; }
+    /// <summary>Bytes fed to the whole-file hash. For a multi-part model this is the sum of the part sizes.</summary>
+    public long BytesHashed { get; set; }
     public TimeSpan Elapsed { get; set; }
     public string? ContentRoot { get; set; }
 
@@ -94,15 +97,12 @@ public sealed class ModelReport
 }
 
 /// <summary>Progress updates for UIs.</summary>
-public readonly record struct ScanProgress(string File, int TensorsDone, int TensorsTotal, long BytesRead, string Stage, long BytesTotal = 0);
+public readonly record struct ScanProgress(string File, int TensorsDone, int TensorsTotal, long BytesRead, string Stage, long BytesTotal = 0, long OverallDone = 0, long OverallTotal = 0);
 
 /// <summary>Scan settings. Defaults are tuned to avoid false alarms; see README.</summary>
 public sealed class ScanOptions
 {
-    public ScanMode Mode { get; set; } = ScanMode.Quick;
-    /// <summary>Quick mode: max bytes read per tensor (spread over several windows).</summary>
-    public long QuickBytesPerTensor { get; set; } = 1L << 20;
-    public int QuickWindows { get; set; } = 8;
+    public ScanMode Mode { get; set; } = ScanMode.Full;
     /// <summary>Outlier ratio (largest |w| / median |w|) that raises a Warning.</summary>
     public double WarnRatio { get; set; } = 5000;
     /// <summary>
@@ -131,4 +131,17 @@ public sealed class ScanOptions
     public int SampleTarget { get; set; } = 65_536;
     /// <summary>Reads Ollama manifests to name sha256 blobs. When null, each scan makes its own.</summary>
     public OllamaNameIndex? NameIndex { get; set; }
+    /// <summary>When set, these files are the whole model and sibling names are not searched.</summary>
+    public IReadOnlyList<ScanPart>? Parts { get; set; }
+    /// <summary>Set only while a multi-part scan is running. Not the user's --full switch.</summary>
+    internal bool ReadEntire { get; set; }
+    /// <summary>Set only while a multi-part scan is running.</summary>
+    internal CoverageMeter? Meter { get; set; }
+}
+
+/// <summary>One file of a model supplied by the caller, usually one Ollama model layer.</summary>
+public sealed class ScanPart
+{
+    public required string Path { get; init; }
+    public string? FromName { get; init; }
 }

@@ -48,40 +48,110 @@ public static class HealthScanner
     {
         options ??= new ScanOptions();
         var sw = Stopwatch.StartNew();
+        bool explicitParts = options.Parts is { Count: > 0 };
         var full = Path.GetFullPath(path);
-        if (!File.Exists(full)) throw new FileNotFoundException("File not found.", full);
+        if (!explicitParts && !File.Exists(full)) throw new FileNotFoundException("File not found.", full);
 
-        var mode = options.HashTensors ? ScanMode.Full : options.Mode;
+        var planned = new List<(string Path, string? From)>();
+        SplitSet.SplitName? split = null;
+        if (explicitParts)
+        {
+            foreach (var part in options.Parts!)
+            {
+                var fp = Path.GetFullPath(part.Path);
+                if (!File.Exists(fp)) throw new FileNotFoundException("File not found.", fp);
+                planned.Add((fp, part.FromName));
+                if (split is null && !string.IsNullOrEmpty(part.FromName))
+                    split = SplitSet.Parse(Path.GetFileName(part.FromName));
+            }
+            if (!File.Exists(full)) full = planned[0].Path;
+        }
+        else
+        {
+            split = options.FollowSplits ? SplitSet.Parse(Path.GetFileName(full)) : null;
+            if (split is not null)
+            {
+                foreach (var shard in SplitSet.ExpectedShards(full))
+                    if (File.Exists(shard)) planned.Add((shard, null));
+            }
+            else planned.Add((full, null));
+        }
+
+        long? peekedCount = null;
+        if (!explicitParts && split is null && options.FollowSplits && planned.Count == 1)
+        {
+            try
+            {
+                var peek = GgufFile.Read(planned[0].Path);
+                if (peek.Metadata.TryGetValue("split.count", out var raw) && AsLong(raw) is long n && n > 1)
+                    peekedCount = n;
+            }
+            catch (Exception ex) when (ex is GgufFormatException or IOException or UnauthorizedAccessException) { }
+        }
+
+        bool thorough = explicitParts
+            ? planned.Count > 1 || (split?.Count ?? 1) > 1
+            : (split is not null && split.Count > 1) || peekedCount is > 1;
+        var mode = ScanMode.Full;
         var report = new ModelReport { Path = full, Mode = mode };
         // An Ollama blob (sha256-HEX in a blobs folder) is named from the manifests next to it.
         var blobNames = (options.NameIndex ?? new OllamaNameIndex()).Lookup(full);
         if (blobNames is not null) report.SetOllamaNames(blobNames);
 
-        var shards = new List<string> { full };
-        var split = options.FollowSplits ? SplitSet.Parse(Path.GetFileName(full)) : null;
-        if (split is not null)
+        if (!explicitParts && split is not null)
         {
-            var expected = SplitSet.ExpectedShards(full);
-            var missing = expected.Where(p => !File.Exists(p)).ToList();
-            foreach (var m in missing)
-                report.Add(Severity.Bad, "split-missing", $"Part {Path.GetFileName(m)} of this {split.Count}-part model is missing. The model cannot load without every part.");
-            shards = expected.Where(File.Exists).ToList();
+            foreach (var missing in SplitSet.ExpectedShards(full).Where(p => !File.Exists(p)))
+                report.Add(Severity.Bad, "split-missing", $"Part {Path.GetFileName(missing)} of this {split.Count}-part model is missing. The model cannot load without every part.");
             report.Info["parts"] = split.Count.ToString(CultureInfo.InvariantCulture);
         }
+        else if (thorough)
+            report.Info["parts"] = (peekedCount ?? split?.Count ?? planned.Count).ToString(CultureInfo.InvariantCulture);
 
-        var headers = new List<(string Path, GgufFile? Header)>();
-        for (int i = 0; i < shards.Count; i++)
+        long filesTotal = 0;
+        foreach (var item in planned) filesTotal += new FileInfo(item.Path).Length;
+
+        bool savedHash = options.HashFiles;
+        bool savedEntire = options.ReadEntire;
+        var savedMeter = options.Meter;
+        var headers = new List<(string Path, string? From, GgufFile? Header)>();
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var g = ScanFile(shards[i], report, options, mode, progress, ct);
-            headers.Add((shards[i], g));
+            if (thorough)
+            {
+                options.HashFiles = true;
+                options.Meter = new CoverageMeter(filesTotal);
+            }
+            options.ReadEntire = true;
+            for (int i = 0; i < planned.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var g = ScanFile(planned[i].Path, report, options, progress, ct);
+                headers.Add((planned[i].Path, planned[i].From, g));
+            }
+        }
+        finally
+        {
+            options.HashFiles = savedHash;
+            options.ReadEntire = savedEntire;
+            options.Meter = savedMeter;
         }
 
-        if (split is not null) CheckSplitSet(report, headers, split);
+        if (report.Tensors.Count == 0)
+        {
+            foreach (var fr in report.Files)
+                if (fr.HeaderOk && fr.TensorCount == 0)
+                    report.Add(Severity.Warning, "no-tensors", "This file has no weights in it (vocab-only or damaged).", file: Path.GetFileName(fr.Path));
+        }
+
+        if (split is not null || peekedCount is not null || (explicitParts && thorough))
+            CheckSplitSet(report, headers, split);
+        if (headers.Count > 1) MergeMetadata(report, headers);
+        if (thorough) InspectPartText(report, headers);
         CheckDuplicates(report);
         TensorFindings(report, options);
         LabelCheck(report, headers.FirstOrDefault(h => h.Header is not null).Header, split?.Stem ?? Path.GetFileNameWithoutExtension(full));
-        Coverage(report, mode);
+        if (thorough) WriteSplitSummary(report);
+        Coverage(report);
 
         if (options.HashTensors && report.Tensors.All(t => t.Sha256 is not null))
             report.ContentRoot = ContentRoot(report.Tensors);
@@ -99,7 +169,7 @@ public static class HealthScanner
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()))).ToLowerInvariant();
     }
 
-    private static GgufFile? ScanFile(string path, ModelReport report, ScanOptions o, ScanMode mode, IProgress<ScanProgress>? progress, CancellationToken ct)
+    private static GgufFile? ScanFile(string path, ModelReport report, ScanOptions o, IProgress<ScanProgress>? progress, CancellationToken ct)
     {
         var name = Path.GetFileName(path);
         long length = new FileInfo(path).Length;
@@ -137,8 +207,6 @@ public static class HealthScanner
             report.Add(Severity.Warning, "control-char-tensor", $"Tensor name '{k}' contains unexpected control or hidden characters.", file: name);
         foreach (var k in g.OversizedMetadataKeys.Distinct(StringComparer.Ordinal))
             report.Add(Severity.Warning, "oversized-metadata", $"Metadata entry '{k}' is unusually large (possible parser DoS or hidden data).", file: name);
-        if (g.Tensors.Count == 0)
-            report.Add(Severity.Warning, "no-tensors", "This file has no weights in it (vocab-only or damaged).", file: name);
 
         // ---- Structural checks ----
         var placed = new List<(GgufTensorInfo T, long Start, long End)>();
@@ -205,7 +273,7 @@ public static class HealthScanner
             long extra = length - alignedEnd;
             if (extra > 0)
             {
-                var threat = BinarySafety.InspectTrailingBytes(path, alignedEnd, extra);
+                var threat = BinarySafety.InspectTrailingBytes(path, alignedEnd, extra, o.ReadEntire);
                 if (threat is not null) report.Add(Severity.Bad, "trailing-payload", $"Suspicious appended data ({Fmt.Bytes(extra)}) after the last tensor: found {threat}.", file: name);
                 else report.Add(Severity.Warning, "extra-bytes", $"There are {Fmt.Bytes(extra)} of extra data after the last tensor. The file may have been joined or written wrong.", file: name);
             }
@@ -214,9 +282,10 @@ public static class HealthScanner
         // ---- Tail of zeros (pre-sized file from an unfinished download) ----
         if (g.DataOffset < length)
         {
-            fr.TrailingZeroBytes = TrailingZeros(path, g.DataOffset, length, Math.Max(o.TailZeroBadBytes * 2, 64L << 20), ct);
+            long zeroCap = o.ReadEntire ? long.MaxValue / 4 : Math.Max(o.TailZeroBadBytes * 2, 64L << 20);
+            fr.TrailingZeroBytes = TrailingZeros(path, g.DataOffset, length, zeroCap, ct);
             if (fr.TrailingZeroBytes >= o.TailZeroBadBytes)
-                report.Add(Severity.Bad, "zero-tail", $"The last {Fmt.Bytes(fr.TrailingZeroBytes)}{(fr.TrailingZeroBytes >= Math.Max(o.TailZeroBadBytes * 2, 64L << 20) ? "+" : "")} of the file are all zeros. This usually means the download stopped early but the file was already full size. Re-download it.", file: name);
+                report.Add(Severity.Bad, "zero-tail", $"The last {Fmt.Bytes(fr.TrailingZeroBytes)}{(fr.TrailingZeroBytes >= zeroCap ? "+" : "")} of the file are all zeros. This usually means the download stopped early but the file was already full size. Re-download it.", file: name);
             else if (fr.TrailingZeroBytes >= o.TailZeroWarnBytes)
                 report.Add(Severity.Warning, "zero-tail", $"The last {Fmt.Bytes(fr.TrailingZeroBytes)} of the file are all zeros. That can be normal padding, but it can also mean an unfinished download.", file: name);
         }
@@ -230,9 +299,14 @@ public static class HealthScanner
             var po = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, o.MaxParallelism), CancellationToken = ct };
             Parallel.ForEach(scanList, po, item =>
             {
-                ScanTensor(h, item.Start, item.T, item.R, o, mode, ct, n => Interlocked.Add(ref bytesRead, n), ranges);
+                ScanTensor(h, item.Start, item.T, item.R, o, ct, n =>
+                {
+                    Interlocked.Add(ref bytesRead, n);
+                    o.Meter?.AddTensor(n);
+                }, ranges);
                 int d = Interlocked.Increment(ref done);
-                progress?.Report(new ScanProgress(name, d, scanList.Count, Interlocked.Read(ref bytesRead), "tensors"));
+                var meter = o.Meter;
+                progress?.Report(new ScanProgress(name, d, scanList.Count, Interlocked.Read(ref bytesRead), "tensors", 0, meter?.TensorShown ?? 0, meter?.WorkTotal ?? 0));
             });
         }
         // Overlapping tensors (a damaged header) read the same bytes twice; count each file byte once.
@@ -251,14 +325,23 @@ public static class HealthScanner
         long total = fs.Length;
         long hashed = 0;
         string hashName = Path.GetFileName(path);
-        progress?.Report(new ScanProgress(hashName, 0, 0, 0, "hash", total));
+        var meter = o.Meter;
+        if (meter is not null)
+            progress?.Report(new ScanProgress(hashName, 0, 0, 0, "hash", total, meter.HashShown, meter.WorkTotal));
+        else
+            progress?.Report(new ScanProgress(hashName, 0, 0, 0, "hash", total));
         while ((n = fs.Read(buf, 0, buf.Length)) > 0)
         {
             ct.ThrowIfCancellationRequested();
             ih.AppendData(buf, 0, n);
             report.BytesRead += n;
+            report.BytesHashed += n;
             hashed += n;
-            progress?.Report(new ScanProgress(hashName, 0, 0, hashed, "hash", total));
+            meter?.AddHashed(n);
+            if (meter is not null)
+                progress?.Report(new ScanProgress(hashName, 0, 0, hashed, "hash", total, meter.HashShown, meter.WorkTotal));
+            else
+                progress?.Report(new ScanProgress(hashName, 0, 0, hashed, "hash", total));
         }
         fr.Sha256 = Convert.ToHexString(ih.GetHashAndReset()).ToLowerInvariant();
 
@@ -304,32 +387,14 @@ public static class HealthScanner
         return got;
     }
 
-    private static void ScanTensor(SafeFileHandle h, long absStart, GgufTensorInfo ti, TensorReport tr, ScanOptions o, ScanMode mode, CancellationToken ct, Action<long> addBytes, ReadRanges ranges)
+    private static void ScanTensor(SafeFileHandle h, long absStart, GgufTensorInfo ti, TensorReport tr, ScanOptions o, CancellationToken ct, Action<long> addBytes, ReadRanges ranges)
     {
         var t = ti.Type!;
         long size = ti.ByteSize!.Value;
         int blockBytes = t.TypeSize;
         int groupBlocks = t.BlockSize == 1 ? 256 : 1;
         int groupBytes = blockBytes * groupBlocks;
-        bool readAll = mode == ScanMode.Full || o.HashTensors || size <= o.QuickBytesPerTensor;
-
-        var windows = new List<(long Off, long Len)>();
-        if (readAll || size == 0) windows.Add((0, size));
-        else
-        {
-            int k = Math.Max(2, o.QuickWindows);
-            long winLen = Math.Max(groupBytes, o.QuickBytesPerTensor / k / groupBytes * groupBytes);
-            long lastStart = (size - winLen) / blockBytes * blockBytes;
-            long prevEnd = 0;
-            for (int i = 0; i < k; i++)
-            {
-                long s = (long)((double)lastStart * i / (k - 1)) / blockBytes * blockBytes;
-                s = Math.Max(s, prevEnd);
-                long e = Math.Min(size, s + winLen);
-                if (e > s) { windows.Add((s, e - s)); prevEnd = e; }
-            }
-            tr.Sampled = true;
-        }
+        var windows = new List<(long Off, long Len)> { (0, size) };
 
         long elemsPlanned = windows.Sum(w => w.Len) / blockBytes * t.BlockSize;
         long blocksPlanned = windows.Sum(w => w.Len) / blockBytes;
@@ -456,17 +521,16 @@ public static class HealthScanner
         foreach (var t in report.Tensors)
         {
             if (t.Missing || t.BytesRead == 0) continue;
-            string sampledNote = t.Sampled ? " (in the sampled part)" : "";
             if (t.NaNCount > 0 || t.InfCount > 0)
             {
                 var parts = new List<string>();
                 if (t.NaNCount > 0) parts.Add($"{t.NaNCount:N0} NaN");
                 if (t.InfCount > 0) parts.Add($"{t.InfCount:N0} infinite");
-                report.Add(Severity.Bad, "nan-inf", $"Has {string.Join(" and ", parts)} weight values{sampledNote}. A model with these gives garbage or crashes. Re-download it.", t.Name, t.File);
+                report.Add(Severity.Bad, "nan-inf", $"Has {string.Join(" and ", parts)} weight values. A model with these gives garbage or crashes. Re-download it.", t.Name, t.File);
             }
             else if (t.ScaleNaNOrInf > 0)
             {
-                report.Add(Severity.Bad, "bad-scale", $"{t.ScaleNaNOrInf:N0} quant block(s){sampledNote} have a NaN or infinite scale, which breaks every weight in those blocks. Re-download it.", t.Name, t.File);
+                report.Add(Severity.Bad, "bad-scale", $"{t.ScaleNaNOrInf:N0} quant block(s) have a NaN or infinite scale, which breaks every weight in those blocks. Re-download it.", t.Name, t.File);
             }
 
             ulong elems = 1; int bigDims = 0;
@@ -481,7 +545,7 @@ public static class HealthScanner
                 {
                     var sev = ratio >= o.BadRatio ? Severity.Bad : Severity.Warning;
                     report.Add(sev, "outlier",
-                        $"Largest {what} {t.MaxAbs.ToString("G4", CultureInfo.InvariantCulture)} is {ratio:N0}x the typical size {t.MedianAbs.ToString("G3", CultureInfo.InvariantCulture)}{sampledNote}. " +
+                        $"Largest {what} {t.MaxAbs.ToString("G4", CultureInfo.InvariantCulture)} is {ratio:N0}x the typical size {t.MedianAbs.ToString("G3", CultureInfo.InvariantCulture)}. " +
                         (sev == Severity.Bad ? "That is far outside anything a trained model holds, so the data is almost certainly damaged." : "That is unusual and can mean damage; compare with another copy if answers look wrong."),
                         t.Name, t.File);
                 }
@@ -492,16 +556,11 @@ public static class HealthScanner
                 if (t.ZeroBlocks == t.BlocksChecked)
                 {
                     fullyZero++;
-                    report.Add(Severity.Warning, "zero-tensor", $"Every block{sampledNote} is zero. Real weights are almost never all zero.", t.Name, t.File);
+                    report.Add(Severity.Warning, "zero-tensor", "Every block is zero. Real weights are almost never all zero.", t.Name, t.File);
                 }
                 else if (!IsEmbeddingLike(t.Name) && (double)t.ZeroBlocks / t.BlocksChecked >= o.ZeroBlockWarnFraction)
                 {
-                    if (report.Mode == ScanMode.Quick && IsMoeExpertTensor(t.Name, t.Dims))
-                    {
-                        report.Add(Severity.Info, "zero-blocks-moe", $"{100.0 * t.ZeroBlocks / t.BlocksChecked:F0}% of its blocks{sampledNote} are all zero. This is a MoE expert tensor; in quick mode the sample can land on experts that are stored as zeros, so it is not counted as a warning. Use --full to check every byte.", t.Name, t.File);
-                        continue;
-                    }
-                    report.Add(Severity.Warning, "zero-blocks", $"{100.0 * t.ZeroBlocks / t.BlocksChecked:F0}% of its blocks{sampledNote} are all zero. That often means part of the file was never written.", t.Name, t.File);
+                    report.Add(Severity.Warning, "zero-blocks", $"{100.0 * t.ZeroBlocks / t.BlocksChecked:F0}% of its blocks are all zero. That often means part of the file was never written.", t.Name, t.File);
                 }
             }
         }
@@ -520,31 +579,118 @@ public static class HealthScanner
         byte b => b, sbyte sb => sb, ushort us => us, short s => s, uint ui => ui, int i => i, ulong ul => (long)ul, long l => l, _ => null,
     };
 
-    private static void CheckSplitSet(ModelReport report, List<(string Path, GgufFile? Header)> headers, SplitSet.SplitName split)
+    private static void CheckSplitSet(ModelReport report, List<(string Path, string? From, GgufFile? Header)> headers, SplitSet.SplitName? split)
     {
         long totalTensors = 0;
-        foreach (var (p, g) in headers)
+        long? declared = null;
+        var present = new HashSet<long>();
+        foreach (var (p, from, g) in headers)
         {
             if (g is null) continue;
             var fileName = Path.GetFileName(p);
-            var sn = SplitSet.Parse(fileName)!;
+            var sn = string.IsNullOrEmpty(from) ? SplitSet.Parse(fileName) : SplitSet.Parse(Path.GetFileName(from));
             totalTensors += g.Tensors.Count;
             g.Metadata.TryGetValue("split.no", out var no);
             g.Metadata.TryGetValue("split.count", out var cnt);
+            var noL = AsLong(no);
+            var cntL = AsLong(cnt);
+            if (cntL is long declaredCount) declared = declaredCount;
+            if (noL is long partNo) present.Add(partNo + 1);
             if (no is null || cnt is null)
             {
                 report.Add(Severity.Warning, "split-meta", "This part has no split.no / split.count metadata, so the set cannot be cross-checked.", file: fileName);
                 continue;
             }
-            if (AsLong(no) != sn.Number - 1)
-                report.Add(Severity.Bad, "split-order", $"Its metadata says it is part {AsLong(no) + 1}, but the file name says part {sn.Number}. Parts may be mixed up from different downloads.", file: fileName);
-            if (AsLong(cnt) != split.Count)
-                report.Add(Severity.Bad, "split-count", $"Its metadata says the set has {AsLong(cnt)} parts, but the file names say {split.Count}. Parts may come from different downloads.", file: fileName);
+            if (sn is not null && noL != sn.Number - 1)
+            {
+                string which = string.IsNullOrEmpty(from) ? "the file name" : "the part name";
+                report.Add(Severity.Bad, "split-order", $"Its metadata says it is part {noL + 1}, but {which} says part {sn.Number}. Parts may be mixed up from different downloads.", file: fileName);
+            }
+            if (split is not null && cntL != split.Count)
+                report.Add(Severity.Bad, "split-count", $"Its metadata says the set has {cntL} parts, but the file names say {split.Count}. Parts may come from different downloads.", file: fileName);
+        }
+        int expect = split?.Count ?? (declared is long declaredParts ? (int)declaredParts : headers.Count);
+        if (declared is long want && want > headers.Count && !report.Findings.Any(f => f.Code == "split-missing"))
+        {
+            for (long n = 1; n <= want; n++)
+                if (!present.Contains(n))
+                    report.Add(Severity.Bad, "split-missing", $"Part {n} of this {want}-part model is missing. The model cannot load without every part.");
         }
         var first = headers.FirstOrDefault(h => h.Header is not null).Header;
         if (first is not null && first.Metadata.TryGetValue("split.tensors.count", out var tc) && AsLong(tc) is long expectedTensors
-            && headers.Count == split.Count && headers.All(h => h.Header is not null) && expectedTensors != totalTensors)
+            && headers.Count == expect && headers.All(h => h.Header is not null) && expectedTensors != totalTensors)
             report.Add(Severity.Bad, "split-tensors", $"The set should hold {expectedTensors} tensors but its parts hold {totalTensors}. Parts may come from different downloads.");
+    }
+
+    private static void MergeMetadata(ModelReport report, List<(string Path, string? From, GgufFile? Header)> headers)
+    {
+        var first = new Dictionary<string, (object? Value, string File)>(StringComparer.Ordinal);
+        foreach (var (path, _, g) in headers)
+        {
+            if (g is null) continue;
+            var file = Path.GetFileName(path);
+            foreach (var kv in g.Metadata)
+            {
+                if (MetaValue.IsSplitBookkeeping(kv.Key)) continue;
+                if (!first.TryGetValue(kv.Key, out var prev))
+                {
+                    first[kv.Key] = (kv.Value, file);
+                    continue;
+                }
+                if (MetaValue.Same(prev.Value, kv.Value)) continue;
+                report.Add(Severity.Warning, "metadata-conflict",
+                    "Metadata key '" + kv.Key + "' differs between parts: '" + MetaText(prev.Value) + "' in " + prev.File + " and '" + MetaText(kv.Value) + "' in " + file + ".",
+                    file: file);
+            }
+        }
+    }
+
+    private static void InspectPartText(ModelReport report, List<(string Path, string? From, GgufFile? Header)> headers)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (path, _, g) in headers)
+        {
+            if (g is null) continue;
+            var file = Path.GetFileName(path);
+            foreach (var kv in g.Metadata)
+            {
+                if (!MetaValue.IsPrompt(kv.Key) || kv.Value is not string text || text.Length == 0) continue;
+                if (!seen.Add(text)) continue;
+                TemplateCheck.InspectIntoReport(report, "GGUF " + kv.Key + " in " + file, text, MetaValue.IsSystemPrompt(kv.Key));
+            }
+        }
+    }
+
+    private static void WriteSplitSummary(ModelReport report)
+    {
+        var names = string.Join(", ", report.Files.Select(f => Path.GetFileName(f.Path)));
+        int have = report.Files.Count;
+        int expected = have;
+        if (report.Info.TryGetValue("parts", out var recorded) && int.TryParse(recorded, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > have)
+            expected = n;
+        string lead = have == expected
+            ? have.ToString(CultureInfo.InvariantCulture) + " parts"
+            : have.ToString(CultureInfo.InvariantCulture) + " of " + expected.ToString(CultureInfo.InvariantCulture) + " parts";
+        string hashed = HashedSummary(report.BytesHashed, report.TotalBytes);
+        report.Info["part_files"] = names;
+        report.Info["hashed"] = hashed;
+        report.Add(Severity.Info, "split-summary", lead + " (" + names + "). Hashed " + hashed + ".");
+    }
+
+    private static string HashedSummary(long done, long total)
+    {
+        const double gb = 1024d * 1024d * 1024d;
+        if (done >= gb || total >= gb)
+            return (done / gb).ToString("0.0", CultureInfo.InvariantCulture) + " GB of " + (total / gb).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
+        return Fmt.Bytes(done) + " of " + Fmt.Bytes(total);
+    }
+
+    private static string MetaText(object? value)
+    {
+        if (value is null) return "(none)";
+        if (value is string s) return s.Length <= 80 ? s : s[..80] + "...";
+        if (value is bool b) return b ? "true" : "false";
+        return Convert.ToString(value, CultureInfo.InvariantCulture) ?? value.GetType().Name;
     }
 
     private static void LabelCheck(ModelReport report, GgufFile? first, string fileStem)
@@ -585,7 +731,7 @@ public static class HealthScanner
         }
     }
 
-    private static void Coverage(ModelReport report, ScanMode mode)
+    private static void Coverage(ModelReport report)
     {
         var live = report.Tensors.Where(t => !t.Missing).ToList();
         int v = live.Count(t => t.Depth == CheckDepth.Values), s = live.Count(t => t.Depth == CheckDepth.ScalesOnly), n = live.Count(t => t.Depth == CheckDepth.NotChecked);
@@ -594,8 +740,6 @@ public static class HealthScanner
             report.Add(Severity.Info, "coverage-scales", $"{s} tensor(s) use types this tool checks by block scale only ({string.Join(", ", live.Where(t => t.Depth == CheckDepth.ScalesOnly).Select(t => t.Type).Distinct())}).");
         if (n > 0)
             report.Add(Severity.Info, "coverage-layout", $"{n} tensor(s) use types whose values are not checked, only their layout ({string.Join(", ", live.Where(t => t.Depth == CheckDepth.NotChecked).Select(t => t.Type).Distinct())}).");
-        if (mode == ScanMode.Quick && live.Any(t => t.Sampled))
-            report.Add(Severity.Info, "quick", $"Quick mode read {Fmt.Bytes(report.BytesRead)} of {Fmt.Bytes(report.TotalBytes)} in sampled windows plus every structural check. Use --full to read every byte.");
     }
 }
 
@@ -649,4 +793,24 @@ internal sealed class ReadRanges
             return total + (curEnd - curStart);
         }
     }
+}
+
+/// <summary>Bytes finished across every part of one multi-part scan. Tensor progress stays within the file total; hashing continues from there.</summary>
+internal sealed class CoverageMeter
+{
+    private long _tensor;
+    private long _hashed;
+    public long FilesTotal { get; }
+    public long WorkTotal { get; }
+
+    public CoverageMeter(long filesTotal)
+    {
+        FilesTotal = filesTotal < 0 ? 0 : filesTotal;
+        WorkTotal = FilesTotal > long.MaxValue / 2 ? long.MaxValue : FilesTotal * 2;
+    }
+
+    public void AddTensor(long n) { if (n > 0) Interlocked.Add(ref _tensor, n); }
+    public void AddHashed(long n) { if (n > 0) Interlocked.Add(ref _hashed, n); }
+    public long TensorShown => Math.Min(Interlocked.Read(ref _tensor), FilesTotal);
+    public long HashShown => FilesTotal + Math.Min(Interlocked.Read(ref _hashed), FilesTotal);
 }

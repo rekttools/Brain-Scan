@@ -62,13 +62,24 @@ public static class ModelChecker
             }
 
             progress?.Report("Scanning file health");
+            if (resolved is not null && resolved.ModelLayers.Count > 1)
+            {
+                options.Scan.Parts = resolved.ModelLayers
+                    .Select(layer => new ScanPart { Path = layer.Path, FromName = layer.From })
+                    .ToList();
+            }
             var health = HealthScanner.Scan(scanPath, options.Scan, progress is null ? null : new ScanBridge(progress, OllamaNameIndex.ShortLabel(scanPath, nameIndex.Lookup(scanPath))), ct);
 
             var headers = new List<GgufFile>();
             var meta = new Dictionary<string, object?>(StringComparer.Ordinal);
+            var promptSeen = new HashSet<string>(StringComparer.Ordinal);
+            var promptAll = new List<(string Source, string Text)>();
             IReadOnlyList<string>? tokens = null;
             string? tokensHash = null;
             string? tokensNote = null;
+            string? firstTokenHash = null;
+            bool tokenCap = false;
+            bool multiPart = health.Files.Count > 1;
             var readOpts = new GgufReadOptions { KeepTokenizer = true };
             foreach (var file in health.Files)
             {
@@ -77,8 +88,25 @@ public static class ModelChecker
                 {
                     var header = GgufFile.Read(file.Path, readOpts);
                     headers.Add(header);
+                    var fileName = Path.GetFileName(file.Path);
                     foreach (var kv in header.Metadata)
+                    {
+                        if (MetaValue.IsPrompt(kv.Key) && kv.Value is string promptText && promptText.Length > 0 && promptSeen.Add(promptText))
+                            promptAll.Add(("GGUF " + kv.Key + " in " + fileName, promptText));
                         meta.TryAdd(kv.Key, kv.Value);
+                    }
+                    if (multiPart && header.TokenizerTokensSha256 is not null)
+                    {
+                        if (firstTokenHash is null) firstTokenHash = header.TokenizerTokensSha256;
+                        else if (!string.Equals(firstTokenHash, header.TokenizerTokensSha256, StringComparison.OrdinalIgnoreCase)
+                            && !health.Findings.Any(f => f.Code == "tokenizer-conflict"))
+                            health.Add(Severity.Warning, "tokenizer-conflict", "Tokenizer tokens differ between parts.", file: fileName);
+                    }
+                    if (multiPart && !tokenCap && !string.IsNullOrEmpty(header.TokenizerTokensNote))
+                    {
+                        tokenCap = true;
+                        health.Add(Severity.Warning, "tokenizer-cap", header.TokenizerTokensNote, file: fileName);
+                    }
                     if (tokens is null && header.TokenizerTokens is not null)
                     {
                         tokens = header.TokenizerTokens;
@@ -97,6 +125,18 @@ public static class ModelChecker
                 }
             }
 
+            var extra = new List<(string Source, string Text)>();
+            foreach (var item in promptAll)
+            {
+                bool inMeta = false;
+                foreach (var kv in meta)
+                {
+                    if (kv.Value is string s && string.Equals(s, item.Text, StringComparison.Ordinal) && MetaValue.IsPrompt(kv.Key))
+                    { inMeta = true; break; }
+                }
+                if (!inMeta) extra.Add(item);
+            }
+
             var model = new ModelData
             {
                 Health = health,
@@ -108,6 +148,9 @@ public static class ModelChecker
                 OllamaApiName = resolved?.ApiName,
                 OllamaTemplate = resolved?.Template,
                 OllamaSystem = resolved?.System,
+                OllamaTemplates = resolved?.Templates ?? Array.Empty<string>(),
+                OllamaSystems = resolved?.Systems ?? Array.Empty<string>(),
+                ExtraTexts = extra,
                 OllamaProjector = resolved?.ProjectorPath,
                 OllamaSourceRepo = resolved?.SourceRepo,
             };
@@ -210,9 +253,16 @@ public static class ModelChecker
         private readonly IProgress<string> _progress;
         private readonly string _label;
         public ScanBridge(IProgress<string> progress, string label) { _progress = progress; _label = label; }
-        public void Report(ScanProgress value) =>
+        public void Report(ScanProgress value)
+        {
+            if (value.OverallTotal > 0)
+            {
+                _progress.Report("Scanning " + _label + "... " + Fmt.ProgressBytes(value.OverallDone, value.OverallTotal));
+                return;
+            }
             _progress.Report(value.Stage == "hash"
                 ? "Hashing " + value.File + "... " + Fmt.ProgressBytes(value.BytesRead, value.BytesTotal)
                 : "Scanning " + _label + " (" + value.TensorsDone.ToString() + "/" + value.TensorsTotal.ToString() + ")");
+        }
     }
 }

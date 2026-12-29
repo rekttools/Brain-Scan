@@ -18,8 +18,8 @@ Examples:
   brainscan check C:\Models\Qwen3-8B-Q4_K_M.gguf
   brainscan check --ollama qwen3.5:2b-q8_0
 
---full on a plain scan reads and checks every byte of the file to verify integrity.
-brainscan check --full goes online to check sources, loads the model, and runs the prompt tests (and reads every byte).
+Every scan reads and checks every byte of the file to verify integrity. It stays on this machine and does not load the model.
+brainscan check --full goes online to check sources, loads the model, and runs the prompt tests. A full file read does not need --full.
 
 Usage:
   brainscan [options] <file-or-folder> [more files or folders]
@@ -29,8 +29,7 @@ Usage:
   brainscan help check
 
 Scan:
-  --quick              Sampled scan plus every structural check (default).
-  --full               Read and check every byte of the file to verify integrity.
+  --full               Accepted on a plain scan. Every scan already reads every byte. This does not go online and does not load a model.
   -r, --recursive      Also scan sub-folders (folders are NOT recursive by default).
   --no-split           Do not look for the other parts of split models (-00001-of-0000N).
   --warn-ratio N       Outlier ratio for a Warning (default 5000).
@@ -41,9 +40,9 @@ Scan:
 Integrity:
   --sha256             Also compute each file's SHA-256 (checks Ollama 'sha256-...' blob names).
   --expect-sha256 HEX  Compare a single file against a known SHA-256.
-  --manifest FILE      Write a per-tensor SHA-256 manifest (forces --full).
-  --verify FILE        Check the model against a manifest (forces --full).
-  --compare MODEL      Compare against a known-good copy of the same model (forces --full).
+  --manifest FILE      Write a per-tensor SHA-256 manifest.
+  --verify FILE        Check the model against a manifest.
+  --compare MODEL      Compare against a known-good copy of the same model.
 
 Output:
   --json               JSON on stdout instead of the table.
@@ -52,8 +51,13 @@ Output:
   --report FILE        Also save a report (.md or .json) to FILE.
   --force              Allow --report/--manifest to replace an existing file.
   -q, --quiet          One line per model.
-  Ollama blobs (sha256-... in a blobs folder) are shown with their model:tag names, read from the
-  manifests next to the blobs folder. A blob that no manifest lists shows "(not in any manifest)".
+  Ollama blobs (sha256-... in a blobs folder) are shown with their model:tag names, read from
+  manifests-v2 (preferred) and the legacy manifests folder next to the blobs. A blob that no manifest
+  lists shows "(not in any manifest)".
+  A single file and a model split across parts are both read in full. Every tensor byte is checked.
+  That does not turn on check --full. check hashes every byte of the file. A plain scan hashes a
+  split model, and hashes a single file when you pass --sha256.
+  --quick is not an option. Passing it is an error, including together with --full.
   --no-banner          Do not show the startup banner.
   --pause              Wait for Enter before closing (interactive terminals only).
   --version, -h, --help
@@ -90,9 +94,12 @@ Full model check:
   --json               JSON on stdout. Details, data, and template text are always included.
   --report FILE        Also save a report. .json gives JSON, anything else gives Markdown.
   --force              Allow --report to replace an existing file.
-  --full               For check: goes online to check sources, loads the model, and runs the prompt tests (and reads every byte). Turns on --online, --load-test and --prompt-tests together.
-  --quick, --threads, --expect-sha256
-                       Same as the health scan. check always hashes the whole file.
+  --full               For check: goes online to check sources, loads the model, and runs the prompt tests. Turns on --online, --load-test and --prompt-tests together.
+                       The file is already read in full without --full. --full does not stay offline.
+  --threads, --expect-sha256
+                       Same as the health scan. check always hashes the whole file and reads every tensor.
+  --quick is not an option. Passing it is an error, including together with --full.
+  A single file and a model split across parts are both read and hashed in full during check. That does not turn on --full.
 
 What Brain Scan can't check:
   Malware isn't checked because a GGUF can't run code on its own. The real risk spots are the chat
@@ -106,6 +113,7 @@ What check does:
   Runs the read-only health scan, then nine checks on one model: settings, tokenizer,
   chat template, hidden behavior, answer quality, the quant label, the source, add-on
   files, and whether a loader can read it. Give a file or an Ollama name, not both.
+  The health scan reads every byte and checks every tensor. It stays offline and does not load the model.
 
 Usage:
   brainscan check <file.gguf> [options]
@@ -119,8 +127,9 @@ Examples:
   brainscan check --full C:\Models\Qwen3-8B-Q4_K_M.gguf
 
 --full:
-  Goes online to check sources, loads the model, and runs the prompt tests (and reads every byte).
+  Goes online to check sources, loads the model, and runs the prompt tests.
   Turns on --online, --load-test and --prompt-tests together.
+  The health scan already reads every byte without --full. --full is the online, load, and prompt checks.
 
 Options:
   --online             Compare with the public model repo. Sends GETs only. Nothing about your files is sent.
@@ -148,10 +157,13 @@ Options:
   --json               JSON on stdout. Details, data, and template text are always included.
   --report FILE        Also save a report. .json gives JSON, anything else gives Markdown.
   --force              Allow --report to replace an existing file.
-  --full               Turn on --online, --load-test and --prompt-tests together (and read every byte).
+  --full               Turn on --online, --load-test and --prompt-tests together.
                        Goes online to check sources, loads the model, and runs the prompt tests.
-  --quick, --threads, --expect-sha256
-                       Same as the health scan. check always hashes the whole file.
+                       The file is already read in full without --full.
+  --threads, --expect-sha256
+                       Same as the health scan. check always hashes the whole file and reads every tensor.
+  --quick is not an option. Passing it is an error, including together with --full.
+  A single file and a model split across parts are both read and hashed in full during check. That does not turn on --full.
 
 Full model check:
   brainscan check <file.gguf> [options]
@@ -239,7 +251,9 @@ What Brain Scan can't check:
             if (live) spinner!.Status(scanHead);
             else if (!a.Quiet && !a.Json) stderr.WriteLine(scanHead);
             var shortLabel = blobNames is null ? null : OllamaNameIndex.ShortLabel(f, blobNames);
-            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => spinner!.Status(p.Stage == "hash"
+            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => spinner!.Status(p.OverallTotal > 0
+                ? $"Scanning {TextSanitizer.Clean(shortLabel ?? p.File)}... {Fmt.ProgressBytes(p.OverallDone, p.OverallTotal)} ({i + 1}/{files.Count})"
+                : p.Stage == "hash"
                 ? $"Hashing {TextSanitizer.Clean(shortLabel ?? p.File)}... {Fmt.ProgressBytes(p.BytesRead, p.BytesTotal)} ({i + 1}/{files.Count})"
                 : $"Scanning {TextSanitizer.Clean(shortLabel ?? p.File)} ({p.TensorsDone}/{p.TensorsTotal}) ({i + 1}/{files.Count})")) : null;
             try
@@ -316,7 +330,6 @@ What Brain Scan can't check:
             double Num() => double.TryParse(Next(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : throw new ArgumentException($"{s} needs a positive number.");
             switch (s)
             {
-                case "--quick": a.Scan.Mode = ScanMode.Quick; break;
                 case "--full": a.Scan.Mode = ScanMode.Full; break;
                 case "-r": case "--recursive": a.Recursive = true; break;
                 case "--no-split": a.Scan.FollowSplits = false; break;

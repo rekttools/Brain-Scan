@@ -199,6 +199,17 @@ internal static class TemplateCheck
         return acc.Result;
     }
 
+    /// <summary>Runs the local template inspection and records a Bad or Warning finding. Used for every distinct text in a multi-part scan.</summary>
+    internal static void InspectIntoReport(ModelReport report, string source, string text, bool isOllamaSystem)
+    {
+        var acc = new Accum(3, "template", "Chat template");
+        Inspect(acc, source, text, isOllamaSystem);
+        if (acc.Result.Status == CheckStatus.Bad)
+            report.Add(Severity.Bad, "template", acc.Result.Reason);
+        else if (acc.Result.Status == CheckStatus.Warning)
+            report.Add(Severity.Warning, "template", acc.Result.Reason);
+    }
+
     private static void Inspect(Accum acc, string source, string text, bool isOllamaSystem)
     {
         // 1. Hidden / invisible / bidi Unicode characters

@@ -181,7 +181,6 @@ internal static class CheckCommand
             string Next() => i + 1 < argv.Length ? argv[++i] : throw new ArgumentException(s + " needs a value.");
             switch (s)
             {
-                case "--quick": o.Scan.Mode = ScanMode.Quick; break;
                 case "--full": o.Scan.Mode = ScanMode.Full; o.Online = true; o.LoadTest = true; if (o.PromptTests == "") o.PromptTests = "full"; break;
                 case "--threads":
                     o.Scan.MaxParallelism = (int)Math.Clamp(PosInt(Next(), s), 1, 256);
