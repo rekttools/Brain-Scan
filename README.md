@@ -58,7 +58,7 @@ BAD          4.6 GB      291      4.3 GB      24s  Qwen3-8B-Q4_K_M-copy.gguf
 - Reports and manifests are only written where you point `--report` / `--manifest`, never into a
   folder that holds a scanned model, and never over an existing file unless you add `--force`.
 - The health scan makes no network requests and sends no telemetry.
-- `brainscan check --online` only downloads public files from a model repo. It does not upload anything about your files. See [Full model check](#full-model-check).
+- `brainscan check --online` only downloads public files from a model repo. It does not upload model files or their hashes, but the request tells the hub which repository is being looked up. See [Full model check](#full-model-check).
 
 ## Install
 
@@ -169,13 +169,28 @@ reads manifests next to `blobs` and shows the model names instead. Current Ollam
 layout when a model is in both. A current manifest entry may be a normal file or a link to the manifest; both are read.
 Directory links are not followed.
 
-```text
-Verdict      Size  Tensors      Read     Time  Model
---------------------------------------------------------------------------
-GOOD       9.5 GB      427    427 MB     3.1s  qwen3.5:9b-q8_0
-GOOD       1.1 GB      311    311 MB     0.9s  hf.co/user/repo:Q4_K_M
-WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any manifest)
+For example, a full check of a two-part Ollama model shows the model name and the total data read across both parts:
+
 ```
+$ brainscan check --ollama qwen4-unsloth-ud:35b-q5_K_M --no-ledger --no-banner
+Brain Scan check: qwen4-unsloth-ud:35b-q5_K_M (sha256-c771c1adb2327a9948a272853e727b2e416a2e8f05b1f2dd4dfc73a9cb05db5d)
+Overall: WARNING (2 things to look at)
+  [GOOD]            File health       No broken weights or damage found.
+  Coverage: 2 parts (Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf, Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf). Hashed 39.5 GB of 39.5 GB (42378167072 of 42378167072 bytes).
+  [GOOD]         1  Settings          Self-consistent. Not compared with the original (run with --online).
+  [GOOD]         2  Tokenizer         Tokenizer looks consistent.
+  [WARNING]      3  Chat template     Template checks for a specific word in your message on line 19 (GGUF tokenizer.chat_template).
+                                      What to do: Open it with --show-template and check what happens when that condition matches.
+  [NOT CHECKED]  4  Hidden behavior   Optional, not requested. Add --prompt-tests to run.
+  [NOT CHECKED]  5  Quality           Optional, not requested. Add --prompt-tests to run.
+  [WARNING]      6  Label vs reality  It is labeled Q5_K_M, but the main weights are Q5_1, a nearby quant family.
+                                      What to do: The label is close but not the same. Check the file name and general.file_type before you rely on the quant.
+  [NOT CHECKED]  7  Source            Change history was not recorded (--no-ledger). Not a failure.
+  [NOT CHECKED]  8  Add-on files      No image add-on found; that's normal for text-only models. Not a failure.
+  [GOOD]         9  Will it load      This file uses a known architecture and known tensor types.
+```
+
+(Output from Brain Scan 1.0.1.)
 
 - Models from the default registry and `library` namespace show the short name, `qwen3.5:9b-q8_0`. Anything else shows its full path. The same model in both layouts is listed once, and a library model keeps the short name.
 - A blob used by several tags lists them all, separated by commas. A projector (image add-on) blob shows the model it belongs to.
@@ -223,7 +238,7 @@ The banner lives in its own small library, `source/RektTools.Banner` (MIT), so o
 
 ```json
 {
-  "tool": "brainscan 0.2.1",
+  "tool": "brainscan 1.0.1",
   "overall": "BAD",
   "models": [
     {
@@ -303,7 +318,7 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 
 **Exit codes.** 0 the overall result is GOOD, 1 WARNING, 2 BAD, 3 error (bad arguments, file not found, unreadable file, cancelled). A check that was not run does not change the code. The overall result is the worst of the file-health verdict and the nine checks.
 
-**Privacy.** `--online` sends only GET requests for public files on the model repo: `config.json`, the tokenizer and generation configs, the model card metadata, and the public file list. Nothing about your files is uploaded. The health scan never uses the network. Prompt tests and `--load-test` talk only to Ollama on this machine (`127.0.0.1:11434`, or `OLLAMA_HOST` when that address is on this machine).
+**Privacy.** `--online` and `--full` send only GET requests for public files on the model repo: `config.json`, the tokenizer and generation configs, the model card metadata, and the public file list. They do not upload model files or their hashes. When you use `--online` or `--full`, the request URL tells the hub (Hugging Face by default, or the hub set with `--hub-url`) which repository is being looked up. The hub also receives your IP address and the tool's user agent, as with any web request. By default, `brainscan check` writes a local ledger to `%LOCALAPPDATA%\BrainScan\ledger.json` on Windows and to `$XDG_DATA_HOME/BrainScan/ledger.json` (by default `$HOME/.local/share/BrainScan/ledger.json`) on Linux. It stores a one-way identifier for the file path, the file name, size, SHA-256, timestamps, and Ollama model names. The ledger stays on this machine. Use `--no-ledger` to turn it off. The health scan never uses the network. Prompt tests and `--load-test` talk only to Ollama on this machine (`127.0.0.1:11434`, or `OLLAMA_HOST` when that address is on this machine).
 
 **What this does not check.** Why there's no malware check: a GGUF file can't run code on its own. The real risk spots are the chat template (check 3) and the program that loads the file. Keep Ollama and llama.cpp up to date. The same note is printed at the end of every check report.
 
@@ -311,7 +326,7 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 
 ```json
 {
-  "tool": "brainscan 0.2.1",
+  "tool": "brainscan 1.0.1",
   "name": "model.gguf",
   "overall": "WARNING",
   "notice": "",
@@ -427,8 +442,8 @@ dotnet run --project source/BrainScan.Cli -- --help
 Release binaries (self-contained, single file, trimmed) for both systems plus `SHA256SUMS.txt`:
 
 ```sh
-sh installer/publish.sh 0.2.1                                   # Linux/macOS shell
-powershell -ExecutionPolicy Bypass -File installer/publish.ps1 -Version 0.2.1  # Windows
+sh installer/publish.sh 1.0.1                                   # Linux/macOS shell
+powershell -ExecutionPolicy Bypass -File installer/publish.ps1 -Version 1.0.1  # Windows
 ```
 
 The test fixtures in `test/fixtures` are tiny synthetic GGUF files made by the test project

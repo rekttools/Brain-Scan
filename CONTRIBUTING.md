@@ -4,7 +4,8 @@ Thanks for helping. A few ground rules keep this tool trustworthy:
 
 1. **Read-only stays read-only.** Model files may only be opened with read access. No code path may
    write, rename, move or delete a model file, or write anything into a model's folder.
-2. **No network.** The tool and its tests must work fully offline.
+2. **Offline by default.** The health scan, the default `check`, and the tests work fully offline.
+   Network access to the model hub is optional and happens only when the user passes `--online` or `--full`.
 3. **No guessing.** If a tensor type cannot be decoded, report it as not checked. A new decoder needs
    a golden test whose output matches a reference implementation (see `Dequant_MatchesReferenceGoldenVectors`
    and the `--dump-golden` helper in the test project).
