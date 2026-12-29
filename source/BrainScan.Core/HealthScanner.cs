@@ -736,22 +736,29 @@ public static class HealthScanner
     }
 }
 
-/// <summary>Formatting helpers.</summary>
+/// <summary>
+/// Printed sizes. Units are decimal: 1 KB = 1,000 bytes, 1 MB = 1,000,000 bytes,
+/// 1 GB = 1,000,000,000 bytes, 1 TB = 1,000,000,000,000 bytes.
+/// A limit that is not one of those round sizes is printed with <see cref="ExactBytes"/>.
+/// </summary>
 public static class Fmt
 {
+    /// <summary>Grouped exact count, for a limit that is not a decimal KB, MB, or GB. Example: "1,048,576 bytes".</summary>
+    public static string ExactBytes(long bytes) => bytes.ToString("#,0", CultureInfo.InvariantCulture) + " bytes";
+
     public static string Bytes(long b)
     {
         string[] u = { "B", "KB", "MB", "GB", "TB" };
         double v = b; int i = 0;
-        while (v >= 1024 && i < u.Length - 1) { v /= 1024; i++; }
+        while (v >= 1000 && i < u.Length - 1) { v /= 1000; i++; }
         return i == 0 ? $"{b} B" : v.ToString(v >= 100 ? "F0" : "F1", CultureInfo.InvariantCulture) + " " + u[i];
     }
 
-    /// <summary>Hash progress: "12.4 / 21.5 GB (58%)". Uses MB when the file is under 1 GB.</summary>
+    /// <summary>Hash progress: "12.4 / 21.5 GB (58%)". Uses MB when the total is under 1 GB (1,000,000,000 bytes).</summary>
     public static string ProgressBytes(long done, long total)
     {
-        const double MB = 1024.0 * 1024.0;
-        const double GB = MB * 1024.0;
+        const double MB = 1000.0 * 1000.0;
+        const double GB = MB * 1000.0;
         bool gb = total >= GB;
         double unit = gb ? GB : MB;
         int pct = total <= 0 ? 0 : (int)Math.Min(100, Math.Floor(done * 100.0 / total));
@@ -766,10 +773,10 @@ public static class Fmt
         return phase + "... " + ProgressBytes(done, total);
     }
 
-    /// <summary>"1.0 GB of 2.0 GB (1073741824 of 2147483648 bytes)", or KB/MB under 1 GB, plus the exact byte counts.</summary>
+    /// <summary>"1.0 GB of 2.0 GB (1000000000 of 2000000000 bytes)", or a smaller unit under 1 GB, plus the exact byte counts.</summary>
     public static string HashedOf(long done, long total)
     {
-        const double gb = 1024d * 1024d * 1024d;
+        const double gb = 1000d * 1000d * 1000d;
         string amount = (done >= gb || total >= gb)
             ? (done / gb).ToString("0.0", CultureInfo.InvariantCulture) + " GB of " + (total / gb).ToString("0.0", CultureInfo.InvariantCulture) + " GB"
             : Bytes(done) + " of " + Bytes(total);

@@ -49,7 +49,7 @@ BAD          4.6 GB      291      4.3 GB      24s  Qwen3-8B-Q4_K_M-copy.gguf
    [BAD ] Qwen3-8B-Q4_K_M-copy.gguf: The file is cut short: 12 tensor(s) (first: blk.33.ffn_down.weight)
           run past the end of the file, at least 310 MB is missing. Re-download it.
 ```
-(Illustrative output.)
+(Illustrative output.) Printed sizes use decimal units: 1 KB = 1,000 bytes, 1 MB = 1,000,000 bytes, and 1 GB = 1,000,000,000 bytes. A count in parentheses is the exact number of bytes.
 
 ## Read-only guarantee
 
@@ -166,8 +166,10 @@ Ollama stores model files as `sha256-<hash>` blobs, which says nothing about whi
 scans one of those blobs, whether you point it at a single blob, the `blobs` folder, or the models folder with `-r`, it
 reads manifests next to `blobs` and shows the model names instead. Current Ollama installs keep those manifests under
 `manifests-v2/ollama.com`. Older installs use `manifests/registry.ollama.ai`. Brain Scan reads both and prefers the current
-layout when a model is in both. A current manifest entry may be a normal file or a link to the manifest; both are read.
-Directory links are not followed.
+layout when a model is in both. A current manifest entry may be a normal file or a link to a manifest file inside the models folder; both are read.
+A manifest link that points outside the models folder is refused. Directory links under the models folder are not followed.
+`check --ollama` stops with an error if `manifests`, `manifests-v2`, `blobs`, or a folder below them is a directory link, and it does not switch to another manifest when that happens.
+The models folder itself may be a link, including a folder set with `OLLAMA_MODELS`.
 
 For example, a full check of a two-part Ollama model shows the model name and the total data read across both parts:
 
@@ -176,7 +178,7 @@ $ brainscan check --ollama qwen4-unsloth-ud:35b-q5_K_M --no-ledger --no-banner
 Brain Scan check: qwen4-unsloth-ud:35b-q5_K_M (sha256-c771c1adb2327a9948a272853e727b2e416a2e8f05b1f2dd4dfc73a9cb05db5d)
 Overall: WARNING (2 things to look at)
   [GOOD]            File health       No broken weights or damage found.
-  Coverage: 2 parts (Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf, Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf). Hashed 39.5 GB of 39.5 GB (42378167072 of 42378167072 bytes).
+  Coverage: 2 parts (Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf, Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf). Hashed 42.4 GB of 42.4 GB (42378167072 of 42378167072 bytes).
   [GOOD]         1  Settings          Self-consistent. Not compared with the original (run with --online).
   [GOOD]         2  Tokenizer         Tokenizer looks consistent.
   [WARNING]      3  Chat template     Template checks for a specific word in your message on line 19 (GGUF tokenizer.chat_template).
@@ -374,7 +376,7 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 | Shape does not fit the type's block size | `bad-shape` | BAD | Header is damaged. |
 | Unknown tensor type | `unknown-type` | WARNING | Cannot be sized or checked. |
 | Extra data after the last tensor | `extra-bytes` | WARNING | Badly joined or written file. |
-| Last part of the file is all zeros (>= 32 MB bad, >= 4 MB warning) | `zero-tail` | BAD / WARNING | A pre-sized file whose download never finished. |
+| Last part of the file is all zeros (>= 33,554,432 bytes bad, >= 4,194,304 bytes warning) | `zero-tail` | BAD / WARNING | A pre-sized file whose download never finished. |
 | NaN or infinite weights | `nan-inf` | BAD | Garbage output or crashes. |
 | NaN or infinite block scale | `bad-scale` | BAD | Breaks every weight in that block. |
 | Outlier: largest weight / median weight >= 5000 (warn) or >= 100000 (bad), **and** the largest absolute value >= 1.0. Position-embedding tensors (`*position_embd*`) are never flagged. | `outlier` | WARNING / BAD | A weight hundreds or thousands of times larger than normal is a classic sign of a flipped bit or damaged block. |

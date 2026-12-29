@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -12,6 +13,12 @@ public static class OllamaModels
     public const string SystemType = "application/vnd.ollama.image.system";
     public const string ParamsType = "application/vnd.ollama.image.params";
     public const string LicenseType = "application/vnd.ollama.image.license";
+    public const string PromptType = "application/vnd.ollama.image.prompt";
+    public const string MessagesType = "application/vnd.ollama.image.messages";
+    /// <summary>Legacy compatibility layer. Its blob is a copy of an older manifest, not model weights.</summary>
+    public const string LegacyManifestType = "application/vnd.docker.distribution.manifest.v2+json";
+    /// <summary>Manifests with more layers than this are refused. The byte cap is <see cref="OllamaNameIndex.MaxManifestBytes"/>.</summary>
+    public const int MaxLayers = 1024;
 
     public const string V2Host = "ollama.com";
     public const string LegacyHost = "registry.ollama.ai";
@@ -38,6 +45,19 @@ public static class OllamaModels
         public IReadOnlyList<string> Templates { get; init; } = Array.Empty<string>();
         /// <summary>Distinct system layers, first one first.</summary>
         public IReadOnlyList<string> Systems { get; init; } = Array.Empty<string>();
+        /// <summary>Layers that are not part of the main model and whose blobs are GGUF files. Scanned on their own.</summary>
+        public IReadOnlyList<ExtraLayer> ExtraLayers { get; init; } = Array.Empty<ExtraLayer>();
+        /// <summary>Layers that were not scanned. Each entry is one warning sentence.</summary>
+        public IReadOnlyList<string> UnscannedLayerNotes { get; init; } = Array.Empty<string>();
+    }
+
+    /// <summary>One extra GGUF layer, outside the main model's part order.</summary>
+    public sealed class ExtraLayer
+    {
+        public required string Path { get; init; }
+        public required int Position { get; init; }
+        /// <summary>Sanitized digest text, or "no digest".</summary>
+        public required string Label { get; init; }
     }
 
     /// <summary>
@@ -134,58 +154,69 @@ public static class OllamaModels
             {
                 var path = Path.Combine(candidate, relative);
                 tried.Add(path);
-                if (manifest is null && File.Exists(path)) { manifest = path; root = candidate; }
+                // A directory link on the current layout is an error. Do not fall through to an older manifest.
+                if (RequireStorePath(candidate, path, parsed.ApiName, manifestFile: true) == StorePath.Missing) continue;
+                manifest = path;
+                root = candidate;
+                break;
             }
+            if (manifest is not null) break;
         }
         if (manifest is null || root is null)
             throw new FileNotFoundException(NotFoundMessage(parsed.ApiName, roots, tried));
 
+        var manifestBytes = ReadManifestBytes(manifest, parsed.ApiName);
         JsonDocument doc;
-        try { doc = JsonDocument.Parse(File.ReadAllText(manifest)); }
+        try { doc = JsonDocument.Parse(manifestBytes); }
         catch (Exception ex) when (ex is JsonException or IOException)
         { throw new InvalidDataException("The Ollama manifest for '" + parsed.ApiName + "' could not be read."); }
         using (doc)
         {
             if (!doc.RootElement.TryGetProperty("layers", out var layers) || layers.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("The Ollama manifest for '" + parsed.ApiName + "' has no layers.");
+            if (layers.GetArrayLength() > MaxLayers)
+                throw new InvalidDataException("The Ollama manifest for '" + parsed.ApiName + "' has more than " + MaxLayers.ToString(CultureInfo.InvariantCulture) + " layers.");
             var models = new List<ModelLayer>();
+            var extras = new List<ExtraLayer>();
+            var notes = new List<string>();
             string? projector = null;
             var templates = new List<string>();
             var systems = new List<string>();
+            int position = 0;
             foreach (var layer in layers.EnumerateArray())
             {
-                if (!layer.TryGetProperty("mediaType", out var mt) || mt.ValueKind != JsonValueKind.String) continue;
-                var media = mt.GetString();
-                if (media is null) continue;
-                string? from = null;
-                if (layer.TryGetProperty("from", out var fromEl) && fromEl.ValueKind == JsonValueKind.String)
-                    from = fromEl.GetString();
-                long? size = null;
-                if (layer.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var sz)) size = sz;
-                bool isModel = media == ModelType;
-                if (!TryBlobPath(root, layer, out var blob))
+                position++;
+                if (layer.ValueKind != JsonValueKind.Object)
                 {
-                    if (isModel)
-                        throw new InvalidDataException("Ollama model '" + parsed.ApiName + "' has a model layer" + NameBit(from) + " with a digest Brain Scan cannot use.");
+                    notes.Add(LayerNote(position, "no digest", "is not a layer object and was not scanned"));
                     continue;
                 }
-                if (isModel)
+                string? media = null;
+                if (layer.TryGetProperty("mediaType", out var mt) && mt.ValueKind == JsonValueKind.String)
+                    media = mt.GetString();
+                if (string.IsNullOrEmpty(media))
                 {
-                    if (!File.Exists(blob))
-                    {
-                        var label = string.IsNullOrEmpty(from) ? Path.GetFileName(blob) : Path.GetFileName(from);
-                        throw new FileNotFoundException("Ollama model '" + parsed.ApiName + "' is missing part " + label + ".");
-                    }
-                    models.Add(new ModelLayer { Path = blob, From = from, Size = size });
+                    ConsiderGeneric(root, parsed.ApiName, layer, position, missingType: true, extras, notes);
+                    continue;
                 }
+                if (media == ModelType)
+                    HandleModel(root, parsed.ApiName, layer, models);
                 else if (media == ProjectorType)
-                {
-                    if (File.Exists(blob)) projector = blob;
-                }
+                    projector = HandleProjector(root, parsed.ApiName, layer, projector);
                 else if (media == TemplateType)
-                    AddDistinct(templates, ReadLayer(blob));
+                    HandleText(root, parsed.ApiName, layer, templates);
                 else if (media == SystemType)
-                    AddDistinct(systems, ReadLayer(blob));
+                    HandleText(root, parsed.ApiName, layer, systems);
+                else if (media == ParamsType || media == LicenseType)
+                { /* Known metadata. Left unread, as before. */ }
+                else if (media == PromptType)
+                    HandlePrompt(root, parsed.ApiName, layer, position, templates, extras, notes);
+                else if (media == MessagesType)
+                    HandlePrompt(root, parsed.ApiName, layer, position, systems, extras, notes);
+                else if (media == LegacyManifestType)
+                    HandleLegacyManifest(root, parsed.ApiName, layer, position, layers, notes);
+                else
+                    ConsiderGeneric(root, parsed.ApiName, layer, position, missingType: false, extras, notes);
             }
             if (models.Count == 0)
                 throw new FileNotFoundException("Ollama model '" + parsed.ApiName + "' has no weight file. The manifest was found, but it lists no model layer.");
@@ -201,8 +232,66 @@ public static class OllamaModels
                 ModelLayers = ordered,
                 Templates = templates,
                 Systems = systems,
+                ExtraLayers = extras,
+                UnscannedLayerNotes = notes,
             };
         }
+    }
+
+    /// <summary>
+    /// Scans extra GGUF layers on their own and records warnings for layers that were not scanned.
+    /// Model part order is unchanged. A worse finding already on the report stays worse.
+    /// </summary>
+    internal static void IncludeExtraLayers(ModelReport health, Resolved resolved, ScanOptions? user, CancellationToken ct)
+    {
+        var scanned = new List<string>();
+        var unscanned = new List<string>(resolved.UnscannedLayerNotes);
+        if (resolved.ExtraLayers.Count > 0)
+        {
+            user ??= new ScanOptions();
+            var scan = new ScanOptions
+            {
+                HashFiles = true,
+                FollowSplits = false,
+                WarnRatio = user.WarnRatio,
+                OutlierMinAbs = user.OutlierMinAbs,
+                BadRatio = user.BadRatio,
+                MinElementsForOutlier = user.MinElementsForOutlier,
+                ZeroBlockWarnFraction = user.ZeroBlockWarnFraction,
+                TailZeroWarnBytes = user.TailZeroWarnBytes,
+                TailZeroBadBytes = user.TailZeroBadBytes,
+                FullyZeroTensorsBad = user.FullyZeroTensorsBad,
+                NameIndex = user.NameIndex,
+            };
+            foreach (var layer in resolved.ExtraLayers)
+            {
+                ct.ThrowIfCancellationRequested();
+                var label = "layer " + layer.Position.ToString(CultureInfo.InvariantCulture) + " (" + layer.Label + ")";
+                try
+                {
+                    var extra = HealthScanner.Scan(layer.Path, scan, progress: null, ct);
+                    foreach (var file in extra.Files) health.Files.Add(file);
+                    health.BytesHashed += extra.BytesHashed;
+                    health.BytesRead += extra.BytesRead;
+                    foreach (var finding in extra.Findings)
+                    {
+                        if (finding.Severity == Severity.Info || finding.Code == "split-summary") continue;
+                        health.Findings.Add(finding);
+                    }
+                    scanned.Add(label);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FileNotFoundException)
+                {
+                    var note = "Layer " + layer.Position.ToString(CultureInfo.InvariantCulture) + " (" + layer.Label + ") could not be scanned.";
+                    unscanned.Add(note);
+                    health.Add(Severity.Warning, "ollama-layer", note);
+                }
+            }
+        }
+        foreach (var note in resolved.UnscannedLayerNotes)
+            health.Add(Severity.Warning, "ollama-layer", note);
+        if (scanned.Count == 0 && unscanned.Count == 0) return;
+        RewriteCoverage(health, scanned, unscanned);
     }
 
     private static List<ModelLayer> OrderModelLayers(string api, List<ModelLayer> layers)
@@ -380,5 +469,412 @@ public static class OllamaModels
         }
         catch (InvalidDataException) { throw; }
         catch (IOException) { return null; }
+    }
+
+    private enum StorePath { Missing, Ready }
+
+    private static StorePath RequireStorePath(string root, string path, string api, bool manifestFile)
+    {
+        if (!TryInspectStorePath(root, path, api, manifestFile, out var rejection))
+        {
+            if (rejection is not null) throw new InvalidDataException(rejection);
+            return StorePath.Missing;
+        }
+        return StorePath.Ready;
+    }
+
+    /// <summary>
+    /// True when every component below the models root exists and is safe to open.
+    /// A directory link sets <paramref name="rejection"/> and returns false. A missing component returns false with no rejection.
+    /// The models root itself may be a link. This does not read file contents.
+    /// </summary>
+    private static bool TryInspectStorePath(string root, string path, string api, bool manifestFile, out string? rejection)
+    {
+        rejection = null;
+        string rootFull;
+        string full;
+        try
+        {
+            rootFull = Path.GetFullPath(root);
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            rejection = "Ollama model '" + api + "' path could not be used.";
+            return false;
+        }
+        var rel = Path.GetRelativePath(rootFull, full);
+        if (EscapesRoot(rel))
+        {
+            rejection = "Ollama model '" + api + "' path is outside the models folder.";
+            return false;
+        }
+        var parts = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return false;
+        var current = rootFull;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            current = Path.Combine(current, parts[i]);
+            FileAttributes attr;
+            try { attr = File.GetAttributes(current); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                rejection = "Ollama model '" + api + "' could not be read at '" + DisplayRel(rootFull, current) + "'.";
+                return false;
+            }
+            bool last = i == parts.Length - 1;
+            bool reparse = (attr & FileAttributes.ReparsePoint) != 0;
+            bool directory = (attr & FileAttributes.Directory) != 0;
+            if (reparse && directory)
+            {
+                rejection = "Ollama model '" + api + "' cannot be read because '" + DisplayRel(rootFull, current) + "' is a directory link. Directory links below the models folder are not followed.";
+                return false;
+            }
+            if (reparse && !directory && !last)
+            {
+                rejection = "Ollama model '" + api + "' cannot be read because '" + DisplayRel(rootFull, current) + "' is a link. Directory links below the models folder are not followed.";
+                return false;
+            }
+            if (reparse && !directory && last && manifestFile)
+            {
+                if (!ManifestLinkStaysInside(rootFull, current, out var why))
+                {
+                    rejection = "Ollama model '" + api + "' cannot be read because the manifest link " + why;
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool EscapesRoot(string rel) =>
+        rel == ".."
+        || rel.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+        || rel.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)
+        || Path.IsPathRooted(rel);
+
+    private static string DisplayRel(string rootFull, string current)
+    {
+        var rel = Path.GetRelativePath(rootFull, current).Replace('\\', '/');
+        var clean = TextSanitizer.Clean(rel);
+        if (clean.Length > 180) clean = clean[..180];
+        return clean;
+    }
+
+    private static bool ManifestLinkStaysInside(string rootFull, string linkPath, out string why)
+    {
+        why = "could not be resolved inside the models folder.";
+        FileSystemInfo? target;
+        try { target = File.ResolveLinkTarget(linkPath, returnFinalTarget: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+        if (target is null) return false;
+        string targetFull;
+        try { targetFull = Path.GetFullPath(target.FullName); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { return false; }
+        if ((target.Attributes & FileAttributes.Directory) != 0)
+        {
+            why = "points at a directory.";
+            return false;
+        }
+        if (!TryBaseRoot(rootFull, targetFull, out var baseRoot))
+        {
+            why = "points outside the models folder.";
+            return false;
+        }
+        if (!TargetHasNoDirectoryLink(baseRoot, targetFull))
+        {
+            why = "crosses a directory link below the models folder.";
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryBaseRoot(string rootFull, string targetFull, out string baseRoot)
+    {
+        baseRoot = rootFull;
+        if (IsUnder(rootFull, targetFull)) return true;
+        try
+        {
+            var resolved = File.ResolveLinkTarget(rootFull, returnFinalTarget: true);
+            if (resolved is null) return false;
+            var real = Path.GetFullPath(resolved.FullName);
+            if (!IsUnder(real, targetFull)) return false;
+            baseRoot = real;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TargetHasNoDirectoryLink(string baseRoot, string targetFull)
+    {
+        var rel = Path.GetRelativePath(baseRoot, targetFull);
+        if (EscapesRoot(rel)) return false;
+        var parts = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        var current = baseRoot;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            current = Path.Combine(current, parts[i]);
+            FileAttributes attr;
+            try { attr = File.GetAttributes(current); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+            bool directory = (attr & FileAttributes.Directory) != 0;
+            if ((attr & FileAttributes.ReparsePoint) != 0 && (directory || i < parts.Length - 1)) return false;
+        }
+        return parts.Length > 0;
+    }
+
+    private static bool IsUnder(string rootFull, string candidate)
+    {
+        var root = Path.GetFullPath(rootFull);
+        var full = Path.GetFullPath(candidate);
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(full, root, cmp)) return true;
+        var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return full.StartsWith(prefix, cmp);
+    }
+
+    private static byte[] ReadManifestBytes(string path, string api)
+    {
+        long limit = OllamaNameIndex.MaxManifestBytes;
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (fs.Length > limit)
+            throw new InvalidDataException("The Ollama manifest for '" + api + "' is larger than " + Fmt.ExactBytes(limit) + ".");
+        int n = (int)fs.Length;
+        var buf = new byte[n];
+        int got = 0;
+        while (got < n)
+        {
+            int k = fs.Read(buf, got, n - got);
+            if (k == 0) break;
+            got += k;
+        }
+        if (got != n) Array.Resize(ref buf, got);
+        return buf;
+    }
+
+    private static bool TryReadBounded(string path, long limit, out byte[] data)
+    {
+        data = Array.Empty<byte>();
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (fs.Length > limit) return false;
+            int n = (int)fs.Length;
+            var buf = new byte[n];
+            int got = 0;
+            while (got < n)
+            {
+                int k = fs.Read(buf, got, n - got);
+                if (k == 0) break;
+                got += k;
+            }
+            if (got != n) return false;
+            data = buf;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static void HandleModel(string root, string api, JsonElement layer, List<ModelLayer> models)
+    {
+        var from = FromOf(layer);
+        var size = SizeOf(layer);
+        if (!TryBlobPath(root, layer, out var blob))
+            throw new InvalidDataException("Ollama model '" + api + "' has a model layer" + NameBit(from) + " with a digest Brain Scan cannot use.");
+        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing)
+        {
+            var label = string.IsNullOrEmpty(from) ? Path.GetFileName(blob) : Path.GetFileName(from);
+            throw new FileNotFoundException("Ollama model '" + api + "' is missing part " + label + ".");
+        }
+        models.Add(new ModelLayer { Path = blob, From = from, Size = size });
+    }
+
+    private static string? HandleProjector(string root, string api, JsonElement layer, string? current)
+    {
+        if (!TryBlobPath(root, layer, out var blob)) return current;
+        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing) return current;
+        if (File.Exists(blob)) return blob;
+        return current;
+    }
+
+    private static void HandleText(string root, string api, JsonElement layer, List<string> texts)
+    {
+        if (!TryBlobPath(root, layer, out var blob)) return;
+        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing) return;
+        AddDistinct(texts, ReadLayer(blob));
+    }
+
+    private static void HandlePrompt(string root, string api, JsonElement layer, int position, List<string> templates, List<ExtraLayer> extras, List<string> notes)
+    {
+        if (!TryUseBlob(root, api, layer, position, notes, out var blob)) return;
+        if (HealthScanner.LooksLikeGguf(blob))
+        {
+            extras.Add(new ExtraLayer { Path = blob, Position = position, Label = DigestLabel(layer) });
+            return;
+        }
+        if (TryReadSimpleText(blob, out var text))
+        {
+            AddDistinct(templates, text);
+            return;
+        }
+        notes.Add(LayerNote(position, DigestLabel(layer), "could not be read as text and was not scanned"));
+    }
+
+    private static void HandleLegacyManifest(string root, string api, JsonElement layer, int position, JsonElement outerLayers, List<string> notes)
+    {
+        if (!TryBlobPath(root, layer, out var blob))
+        {
+            notes.Add(LayerNote(position, DigestLabel(layer), "is a legacy manifest with no usable digest and was not scanned"));
+            return;
+        }
+        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing)
+        {
+            notes.Add(LayerNote(position, DigestLabel(layer), "is a legacy manifest whose blob is missing and was not scanned"));
+            return;
+        }
+        if (!LegacyManifestMatches(blob, outerLayers))
+            notes.Add(LayerNote(position, DigestLabel(layer), "is a legacy manifest that does not match this model and was not scanned"));
+    }
+
+    private static void ConsiderGeneric(string root, string api, JsonElement layer, int position, bool missingType, List<ExtraLayer> extras, List<string> notes)
+    {
+        string kind = missingType ? "has no media type" : "has an unrecognized media type";
+        if (!TryBlobPath(root, layer, out var blob))
+        {
+            notes.Add(LayerNote(position, DigestLabel(layer), kind + " and no usable digest and was not scanned"));
+            return;
+        }
+        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing)
+        {
+            notes.Add(LayerNote(position, DigestLabel(layer), kind + " and its blob is missing and was not scanned"));
+            return;
+        }
+        if (!HealthScanner.LooksLikeGguf(blob))
+        {
+            notes.Add(LayerNote(position, DigestLabel(layer), kind + " and is not a GGUF file and was not scanned"));
+            return;
+        }
+        extras.Add(new ExtraLayer { Path = blob, Position = position, Label = DigestLabel(layer) });
+    }
+
+    private static bool TryUseBlob(string root, string api, JsonElement layer, int position, List<string> notes, out string blob)
+    {
+        if (!TryBlobPath(root, layer, out blob))
+        {
+            notes.Add(LayerNote(position, DigestLabel(layer), "has no usable digest and was not scanned"));
+            return false;
+        }
+        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing)
+        {
+            notes.Add(LayerNote(position, DigestLabel(layer), "blob is missing and was not scanned"));
+            return false;
+        }
+        return true;
+    }
+
+    private static bool LegacyManifestMatches(string path, JsonElement outerLayers)
+    {
+        if (!TryReadBounded(path, OllamaNameIndex.MaxManifestBytes, out var bytes)) return false;
+        JsonDocument inner;
+        try { inner = JsonDocument.Parse(bytes); }
+        catch (JsonException) { return false; }
+        using (inner)
+        {
+            if (inner.RootElement.ValueKind != JsonValueKind.Object) return false;
+            if (!inner.RootElement.TryGetProperty("layers", out var layers) || layers.ValueKind != JsonValueKind.Array) return false;
+            foreach (var layer in layers.EnumerateArray())
+            {
+                if (layer.ValueKind != JsonValueKind.Object) return false;
+                if (!layer.TryGetProperty("digest", out var digest) || digest.ValueKind != JsonValueKind.String) return false;
+                if (!layer.TryGetProperty("mediaType", out var media) || media.ValueKind != JsonValueKind.String) return false;
+                if (!OuterHasLayer(outerLayers, digest.GetString() ?? "", media.GetString() ?? "")) return false;
+            }
+            return true;
+        }
+    }
+
+    private static bool OuterHasLayer(JsonElement outerLayers, string digest, string media)
+    {
+        foreach (var layer in outerLayers.EnumerateArray())
+        {
+            if (layer.ValueKind != JsonValueKind.Object) continue;
+            if (!layer.TryGetProperty("digest", out var digestEl) || digestEl.ValueKind != JsonValueKind.String) continue;
+            if (!layer.TryGetProperty("mediaType", out var mediaEl) || mediaEl.ValueKind != JsonValueKind.String) continue;
+            if (!string.Equals(mediaEl.GetString(), media, StringComparison.Ordinal)) continue;
+            if (string.Equals(digestEl.GetString(), digest, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private static bool TryReadSimpleText(string path, out string? text)
+    {
+        text = null;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (fs.Length <= 0 || fs.Length > 32L * 1024 * 1024) return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        text = ReadLayer(path);
+        return !string.IsNullOrEmpty(text);
+    }
+
+    private static string? FromOf(JsonElement layer)
+    {
+        if (layer.TryGetProperty("from", out var fromEl) && fromEl.ValueKind == JsonValueKind.String) return fromEl.GetString();
+        return null;
+    }
+
+    private static long? SizeOf(JsonElement layer)
+    {
+        if (layer.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var size)) return size;
+        return null;
+    }
+
+    private static string DigestLabel(JsonElement layer)
+    {
+        if (layer.ValueKind != JsonValueKind.Object) return "no digest";
+        if (!layer.TryGetProperty("digest", out var digest) || digest.ValueKind != JsonValueKind.String) return "no digest";
+        var clean = TextSanitizer.Clean(digest.GetString());
+        if (clean.Length == 0) return "no digest";
+        if (clean.Length > 80) clean = clean[..80];
+        return clean;
+    }
+
+    private static string LayerNote(int position, string label, string reason) =>
+        "Layer " + position.ToString(CultureInfo.InvariantCulture) + " (" + label + ") " + reason + ".";
+
+    private static void RewriteCoverage(ModelReport health, IReadOnlyList<string> scanned, IReadOnlyList<string> unscanned)
+    {
+        var existing = health.Findings.FirstOrDefault(f => f.Code == "split-summary");
+        if (existing is not null) health.Findings.Remove(existing);
+        var names = string.Join(", ", health.Files.Select(PartNames.Label));
+        string hashed = Fmt.HashedOf(health.BytesHashed, health.TotalBytes);
+        int files = health.Files.Count;
+        var sb = new StringBuilder();
+        sb.Append("Coverage: ").Append(files.ToString(CultureInfo.InvariantCulture));
+        sb.Append(files == 1 ? " file (" : " files (");
+        sb.Append(names).Append("). Hashed ").Append(hashed).Append('.');
+        if (scanned.Count > 0)
+        {
+            sb.Append(" Additional ");
+            sb.Append(scanned.Count == 1 ? "layer scanned: " : "layers scanned: ");
+            sb.Append(string.Join("; ", scanned)).Append('.');
+        }
+        if (unscanned.Count > 0)
+        {
+            sb.Append(' ');
+            sb.Append(unscanned.Count.ToString(CultureInfo.InvariantCulture));
+            sb.Append(unscanned.Count == 1 ? " additional layer was not scanned: " : " additional layers were not scanned: ");
+            sb.Append(string.Join("; ", unscanned)).Append('.');
+        }
+        health.Info["part_files"] = names;
+        health.Info["hashed"] = hashed;
+        health.Info["parts"] = files.ToString(CultureInfo.InvariantCulture);
+        health.Add(Severity.Info, "split-summary", sb.ToString());
     }
 }

@@ -125,6 +125,9 @@ public static class ModelChecker
                 }
             }
 
+            if (resolved is not null)
+                OllamaModels.IncludeExtraLayers(health, resolved, options.Scan, ct);
+
             var extra = new List<(string Source, string Text)>();
             foreach (var item in promptAll)
             {

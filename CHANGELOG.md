@@ -2,7 +2,10 @@
 
 ## 1.0.1 — 2026-12-29
 
-- Ollama model lookup reads `manifests-v2/ollama.com` as well as the legacy `manifests/registry.ollama.ai` tree. Current installs are found, including namespaced models and `hf.co` models. When a model is in both layouts, the current one is used. A manifest entry that is a normal file or a link to the manifest is read. Directory links are not followed.
+- Printed sizes use decimal units: 1 KB = 1,000 bytes, 1 MB = 1,000,000 bytes, 1 GB = 1,000,000,000 bytes. Exact byte counts in JSON stay exact numbers. A limit that is not a round decimal size is shown as its exact byte count.
+- Ollama model lookup reads `manifests-v2/ollama.com` as well as the legacy `manifests/registry.ollama.ai` tree. Current installs are found, including namespaced models and `hf.co` models. When a model is in both layouts, the current one is used. A manifest entry that is a normal file or a link to a manifest inside the models folder is read. A manifest link that points outside the models folder is refused. Directory links below the models folder are not followed. `check --ollama` stops with an error if `manifests`, `manifests-v2`, `blobs`, or a folder below them is a directory link, and it does not switch to another manifest when that happens. The models folder itself may be a link.
+- An Ollama layer with a missing or unknown media type is scanned when its blob is a GGUF file, and otherwise reported as a warning that names the layer. A damaged extra layer stays damaged. A normal legacy compatibility manifest layer still passes. Prompt text is checked with the template. Draft and adapter GGUF layers are scanned on their own, without changing the main model's part order.
+- An Ollama manifest larger than 1,048,576 bytes, or with more than 1024 layers, is refused. The size is checked with a bounded read before the rest of the manifest is processed.
 - A model stored in more than one part is scanned as one model. A normal scan and a normal `check` hash every byte of every part and check every tensor.
 - A missing part is named. A template, system prompt, or other metadata that appears only on a later part is still checked. Conflicting metadata is reported. `split.no`, `split.count`, and `split.tensors.count` are bookkeeping and are not treated as a conflict.
 - Quick scan removed; every check is a full check (about 5.5 s per GB)

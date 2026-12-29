@@ -121,7 +121,7 @@ internal static class HubRedirectPolicy
 /// <summary>GETs public hub files. Timeout defaults to 10 seconds. Sends no model, hash, or path.</summary>
 public sealed class HttpHubClient : IHubClient, IDisposable
 {
-    public const int MaxResponseBytes = 10 * 1024 * 1024; // 10 MB cap
+    public const int MaxResponseBytes = 10 * 1024 * 1024; // 10,485,760 bytes
     internal const string UserAgent = "brainscan/1.0.1";
     private readonly HttpClient _http;
     private readonly int _maxBytes;

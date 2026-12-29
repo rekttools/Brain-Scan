@@ -12,7 +12,7 @@ public static partial class Tests
     public static void ReportFix_CoverageSummaryNamesEveryPartAndExactBytes()
     {
         long gib = 1024L * 1024 * 1024;
-        Eq("1.0 GB of 2.0 GB (" + gib.ToString() + " of " + (gib * 2).ToString() + " bytes)", Fmt.HashedOf(gib, gib * 2), "gigabyte summary");
+        Eq("1.1 GB of 2.1 GB (" + gib.ToString() + " of " + (gib * 2).ToString() + " bytes)", Fmt.HashedOf(gib, gib * 2), "gigabyte summary");
         True(Fmt.PhaseLine("tensors", gib, gib * 2).StartsWith("Checking tensors... ", StringComparison.Ordinal), "tensor phase");
         True(Fmt.PhaseLine("hash", gib * 2, gib * 2).StartsWith("Hashing... ", StringComparison.Ordinal)
             && Fmt.PhaseLine("hash", gib * 2, gib * 2).Contains("(100%)", StringComparison.Ordinal), "hash phase");

@@ -10,7 +10,7 @@ Thanks for helping. A few ground rules keep this tool trustworthy:
    a golden test whose output matches a reference implementation (see `Dequant_MatchesReferenceGoldenVectors`
    and the `--dump-golden` helper in the test project).
 4. **No real models in the repo.** Tests use tiny synthetic fixtures built in code
-   (`test/BrainScan.Tests/Fixtures.cs`). Keep any committed fixture under 1 MB.
+   (`test/BrainScan.Tests/Fixtures.cs`). Keep any committed fixture under 1 MB (1,000,000 bytes).
 5. **Plain language.** Every finding says what is wrong, where, and why it matters.
 6. **Stable codes.** Finding `code` values and exit codes are part of the public interface.
 

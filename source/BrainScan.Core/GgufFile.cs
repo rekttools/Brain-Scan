@@ -33,7 +33,7 @@ public sealed class GgufReadOptions
     public bool KeepTokenizer { get; init; }
     /// <summary>Token list longer than this is summarized instead of kept. Default 2,000,000.</summary>
     public int MaxTokenEntries { get; init; } = 2_000_000;
-    /// <summary>Token list larger than this many UTF-8 bytes is summarized instead of kept. Default 256 MB.</summary>
+    /// <summary>Token list larger than this many UTF-8 bytes is summarized instead of kept. Default 268,435,456 bytes.</summary>
     public long MaxTokenBytes { get; init; } = 256L * 1024 * 1024;
 }
 

@@ -140,6 +140,6 @@ internal sealed class LiveSpinner : IDisposable
         _resumeTimer?.Dispose();
     }
 
-    /// <summary>Formats hash progress: "12.4 / 21.5 GB (58%)" (MB for files under 1 GB).</summary>
+    /// <summary>Formats hash progress with decimal units: "12.4 / 21.5 GB (58%)" (MB when the total is under 1 GB).</summary>
     public static string FormatBytes(long done, long total) => Fmt.ProgressBytes(done, total);
 }

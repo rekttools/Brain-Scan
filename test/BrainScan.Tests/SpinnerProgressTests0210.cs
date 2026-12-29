@@ -12,15 +12,25 @@ public static partial class Tests
     {
         const long MB = 1024L * 1024;
         const long GB = MB * 1024;
-        Eq("0.0 / 500.0 MB (0%)", Fmt.ProgressBytes(0, 500 * MB), "MB 0%");
-        Eq("250.0 / 500.0 MB (50%)", Fmt.ProgressBytes(250 * MB, 500 * MB), "MB 50%");
-        Eq("500.0 / 500.0 MB (100%)", Fmt.ProgressBytes(500 * MB, 500 * MB), "MB 100%");
+        Eq("0.0 / 524.3 MB (0%)", Fmt.ProgressBytes(0, 500 * MB), "MB 0%");
+        Eq("262.1 / 524.3 MB (50%)", Fmt.ProgressBytes(250 * MB, 500 * MB), "MB 50%");
+        Eq("524.3 / 524.3 MB (100%)", Fmt.ProgressBytes(500 * MB, 500 * MB), "MB 100%");
         long total = (long)(21.5 * GB);
-        Eq("0.0 / 21.5 GB (0%)", Fmt.ProgressBytes(0, total), "GB 0%");
-        Eq("10.8 / 21.5 GB (50%)", Fmt.ProgressBytes(total / 2, total), "GB 50%");
-        Eq("21.5 / 21.5 GB (100%)", Fmt.ProgressBytes(total, total), "GB 100%");
+        Eq("0.0 / 23.1 GB (0%)", Fmt.ProgressBytes(0, total), "GB 0%");
+        Eq("11.5 / 23.1 GB (50%)", Fmt.ProgressBytes(total / 2, total), "GB 50%");
+        Eq("23.1 / 23.1 GB (100%)", Fmt.ProgressBytes(total, total), "GB 100%");
         Eq("0.0 / 0.0 MB (0%)", Fmt.ProgressBytes(0, 0), "empty file");
         Eq(Fmt.ProgressBytes(1, 2), LiveSpinner.FormatBytes(1, 2), "spinner uses the same format");
+    }
+
+    public static void DecimalSizes_PrintsFortyTwoPointFourGigabytes()
+    {
+        const long bytes = 42_378_167_072;
+        Eq("42.4 GB", Fmt.Bytes(bytes), "decimal gigabytes");
+        Eq("42.4 GB of 42.4 GB (42378167072 of 42378167072 bytes)", Fmt.HashedOf(bytes, bytes), "coverage line");
+        Eq("42.4 / 42.4 GB (100%)", Fmt.ProgressBytes(bytes, bytes), "progress");
+        Eq(Fmt.ProgressBytes(bytes, bytes), LiveSpinner.FormatBytes(bytes, bytes), "spinner uses the same format");
+        Eq("1,048,576 bytes", Fmt.ExactBytes(1024L * 1024L), "binary limit stays an exact count");
     }
 
     // 0.2.10: non-interactive / redirected / --json / -q runs emit no spinner frames and no \r

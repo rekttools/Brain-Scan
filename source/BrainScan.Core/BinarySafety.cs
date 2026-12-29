@@ -26,7 +26,7 @@ internal static class BinarySafety
     };
 
     /// <summary>
-    /// Inspects up to 64 KB of extra bytes appended after the last aligned tensor.
+    /// Inspects up to 65,536 bytes of extra data appended after the last aligned tensor.
     /// Returns a description if a polyglot executable, archive, pickle, script, or command payload is found; null otherwise.
     /// </summary>
     public static string? InspectTrailingBytes(string path, long offset, long extraLength, bool entire = false)
@@ -265,7 +265,7 @@ internal static class BinarySafety
         if (tr.Missing || tr.Bytes is null || tr.Bytes <= 0)
             return new(null, tr.Name + " lookup table was not checked (missing or empty tensor data).", true);
         if (tr.Bytes > 256 * 1024)
-            return new(null, tr.Name + " lookup table was not checked (exceeds 256 KB inspection limit).", false);
+            return new(null, tr.Name + " lookup table was not checked (exceeds the inspection limit of " + Fmt.ExactBytes(256L * 1024) + ").", false);
         long? elemCount = MetaNumbers.Elements(tr.Dims);
         if (elemCount is null || elemCount < 4 || elemCount > 16384)
             return new(null, tr.Name + " lookup table was not checked (element count outside 4..16384).", false);
