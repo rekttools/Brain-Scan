@@ -109,6 +109,9 @@ public static class ReportWriter
                 {
                     w.WriteStartObject();
                     w.WriteString("name", Path.GetFileName(f.Path));
+                    var part = PartNames.Label(f);
+                    if (!string.Equals(part, Path.GetFileName(f.Path), StringComparison.Ordinal))
+                        w.WriteString("part_name", part);
                     w.WriteNumber("size_bytes", f.Length);
                     w.WriteBoolean("header_ok", f.HeaderOk);
                     w.WriteNumber("gguf_version", f.Version);
@@ -130,6 +133,7 @@ public static class ReportWriter
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
+                CheckReportWriter.WriteCoverageJson(w, r);
                 if (includeTensors)
                 {
                     w.WriteStartArray("tensors");

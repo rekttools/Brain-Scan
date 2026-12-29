@@ -207,6 +207,7 @@ public static class ModelChecker
             report.Checks.Add(TokenizerCheck.Run(ctx));
             ct.ThrowIfCancellationRequested();
             report.Checks.Add(TemplateCheck.Run(ctx));
+            RemoveTemplateFindingsCoveredByCheck(health, ctx.Templates);
             ct.ThrowIfCancellationRequested();
             report.Checks.Add(PromptChecks.Backdoor(ctx, sent, ownsUnload: false));
             ct.ThrowIfCancellationRequested();
@@ -257,12 +258,29 @@ public static class ModelChecker
         {
             if (value.OverallTotal > 0)
             {
-                _progress.Report("Scanning " + _label + "... " + Fmt.ProgressBytes(value.OverallDone, value.OverallTotal));
+                _progress.Report(Fmt.PhaseLine(value.Stage, value.OverallDone, value.OverallTotal));
                 return;
             }
             _progress.Report(value.Stage == "hash"
                 ? "Hashing " + value.File + "... " + Fmt.ProgressBytes(value.BytesRead, value.BytesTotal)
                 : "Scanning " + _label + " (" + value.TensorsDone.ToString() + "/" + value.TensorsTotal.ToString() + ")");
+        }
+    }
+
+    /// <summary>
+    /// File health and check 3 both inspect the same chat template. Keep the check 3 result.
+    /// A text check 3 did not inspect stays on the health report, so a later part cannot disappear.
+    /// </summary>
+    private static void RemoveTemplateFindingsCoveredByCheck(ModelReport health, IReadOnlyList<TemplateText> templates)
+    {
+        if (health.PartPromptHits.Count == 0 || templates.Count == 0) return;
+        var covered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var t in templates)
+            if (!string.IsNullOrEmpty(t.Text)) covered.Add(t.Text);
+        foreach (var (text, finding) in health.PartPromptHits)
+        {
+            if (!covered.Contains(text)) continue;
+            health.Findings.RemoveAll(f => ReferenceEquals(f, finding));
         }
     }
 }

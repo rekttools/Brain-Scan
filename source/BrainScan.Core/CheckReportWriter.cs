@@ -32,6 +32,9 @@ public static class CheckReportWriter
             foreach (var f in report.Health.Findings.Where(f => f.Severity > Severity.Info))
                 sb.Append("      ").AppendLine(TextSanitizer.Clean(f.Message));
         }
+        var coverage = CoverageSummary(report.Health);
+        if (coverage is not null)
+            sb.Append("  ").AppendLine(TextSanitizer.Clean(coverage));
         foreach (var c in report.Checks)
             Row(sb, c.Status, c.Number, c.Title, c.Reason, c.WhatToDo, details ? true : false, details ? c : null);
         if (showTemplate)
@@ -58,6 +61,9 @@ public static class CheckReportWriter
         sb.Append("Overall: ").AppendLine(Word(report.Overall));
         sb.AppendLine();
         sb.Append("- **File health** (").Append(Word(HealthStatus(report.Health))).Append("): ").AppendLine(TextSanitizer.CleanMarkdown(HealthReason(report.Health)));
+        var coverage = CoverageSummary(report.Health);
+        if (coverage is not null)
+            sb.Append("- ").AppendLine(TextSanitizer.CleanMarkdown(coverage));
         foreach (var c in report.Checks)
         {
             sb.Append("- **").Append(c.Number).Append(" ").Append(TextSanitizer.CleanMarkdown(c.Title)).Append("** (").Append(Word(c.Status)).Append("): ").AppendLine(TextSanitizer.CleanMarkdown(c.Reason));
@@ -151,6 +157,9 @@ public static class CheckReportWriter
         {
             w.WriteStartObject();
             w.WriteString("name", Path.GetFileName(f.Path));
+            var part = PartNames.Label(f);
+            if (!string.Equals(part, Path.GetFileName(f.Path), StringComparison.Ordinal))
+                w.WriteString("part_name", part);
             w.WriteNumber("size_bytes", f.Length);
             w.WriteBoolean("header_ok", f.HeaderOk);
             if (f.Sha256 is not null) w.WriteString("sha256", f.Sha256);
@@ -168,6 +177,29 @@ public static class CheckReportWriter
             w.WriteString("message", f.Message);
             w.WriteEndObject();
         }
+        w.WriteEndArray();
+        WriteCoverageJson(w, health);
+        w.WriteEndObject();
+    }
+
+    internal static string? CoverageSummary(ModelReport health) =>
+        health.Findings.FirstOrDefault(f => f.Code == "split-summary")?.Message;
+
+    internal static void WriteCoverageJson(Utf8JsonWriter w, ModelReport health)
+    {
+        var summary = CoverageSummary(health);
+        if (summary is null) return;
+        w.WriteStartObject("coverage");
+        int parts = health.Files.Count;
+        if (health.Info.TryGetValue("parts", out var recorded) && int.TryParse(recorded, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0)
+            parts = n;
+        w.WriteNumber("parts", parts);
+        w.WriteNumber("files", health.Files.Count);
+        w.WriteNumber("bytes_hashed", health.BytesHashed);
+        w.WriteNumber("bytes_total", health.TotalBytes);
+        w.WriteString("summary", summary);
+        w.WriteStartArray("part_names");
+        foreach (var f in health.Files) w.WriteStringValue(PartNames.Label(f));
         w.WriteEndArray();
         w.WriteEndObject();
     }

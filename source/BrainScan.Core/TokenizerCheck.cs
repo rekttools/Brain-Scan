@@ -170,6 +170,8 @@ internal static class TokenizerCheck
             if (kv.Value is not string text || text.Length == 0) continue;
             if (kv.Key == "tokenizer.chat_template" || kv.Key.StartsWith("tokenizer.chat_template.", StringComparison.Ordinal))
                 list.Add(("GGUF " + kv.Key, text));
+            else if (MetaValue.IsSystemPrompt(kv.Key) && !list.Exists(item => string.Equals(item.Item2, text, StringComparison.Ordinal)))
+                list.Add(("GGUF " + kv.Key, text));
         }
         if (model.OllamaTemplates.Count > 0)
         {

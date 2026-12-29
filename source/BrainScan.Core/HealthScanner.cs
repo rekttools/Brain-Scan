@@ -125,7 +125,7 @@ public static class HealthScanner
             for (int i = 0; i < planned.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                var g = ScanFile(planned[i].Path, report, options, progress, ct);
+                var g = ScanFile(planned[i].Path, planned[i].From, report, options, progress, ct);
                 headers.Add((planned[i].Path, planned[i].From, g));
             }
         }
@@ -169,11 +169,11 @@ public static class HealthScanner
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()))).ToLowerInvariant();
     }
 
-    private static GgufFile? ScanFile(string path, ModelReport report, ScanOptions o, IProgress<ScanProgress>? progress, CancellationToken ct)
+    private static GgufFile? ScanFile(string path, string? fromName, ModelReport report, ScanOptions o, IProgress<ScanProgress>? progress, CancellationToken ct)
     {
         var name = Path.GetFileName(path);
         long length = new FileInfo(path).Length;
-        var fr = new FileReport { Path = path, Length = length };
+        var fr = new FileReport { Path = path, Length = length, SourceName = string.IsNullOrWhiteSpace(fromName) ? null : fromName };
         report.Files.Add(fr);
 
         GgufFile g;
@@ -306,7 +306,7 @@ public static class HealthScanner
                 }, ranges);
                 int d = Interlocked.Increment(ref done);
                 var meter = o.Meter;
-                progress?.Report(new ScanProgress(name, d, scanList.Count, Interlocked.Read(ref bytesRead), "tensors", 0, meter?.TensorShown ?? 0, meter?.WorkTotal ?? 0));
+                progress?.Report(new ScanProgress(name, d, scanList.Count, Interlocked.Read(ref bytesRead), "tensors", 0, meter?.TensorShown ?? 0, meter?.FilesTotal ?? 0));
             });
         }
         // Overlapping tensors (a damaged header) read the same bytes twice; count each file byte once.
@@ -327,7 +327,7 @@ public static class HealthScanner
         string hashName = Path.GetFileName(path);
         var meter = o.Meter;
         if (meter is not null)
-            progress?.Report(new ScanProgress(hashName, 0, 0, 0, "hash", total, meter.HashShown, meter.WorkTotal));
+            progress?.Report(new ScanProgress(hashName, 0, 0, 0, "hash", total, meter.HashShown, meter.FilesTotal));
         else
             progress?.Report(new ScanProgress(hashName, 0, 0, 0, "hash", total));
         while ((n = fs.Read(buf, 0, buf.Length)) > 0)
@@ -339,7 +339,7 @@ public static class HealthScanner
             hashed += n;
             meter?.AddHashed(n);
             if (meter is not null)
-                progress?.Report(new ScanProgress(hashName, 0, 0, hashed, "hash", total, meter.HashShown, meter.WorkTotal));
+                progress?.Report(new ScanProgress(hashName, 0, 0, hashed, "hash", total, meter.HashShown, meter.FilesTotal));
             else
                 progress?.Report(new ScanProgress(hashName, 0, 0, hashed, "hash", total));
         }
@@ -656,14 +656,15 @@ public static class HealthScanner
             {
                 if (!MetaValue.IsPrompt(kv.Key) || kv.Value is not string text || text.Length == 0) continue;
                 if (!seen.Add(text)) continue;
-                TemplateCheck.InspectIntoReport(report, "GGUF " + kv.Key + " in " + file, text, MetaValue.IsSystemPrompt(kv.Key));
+                var finding = TemplateCheck.InspectIntoReport(report, "GGUF " + kv.Key + " in " + file, text, MetaValue.IsSystemPrompt(kv.Key));
+                if (finding is not null) report.PartPromptHits.Add((text, finding));
             }
         }
     }
 
     private static void WriteSplitSummary(ModelReport report)
     {
-        var names = string.Join(", ", report.Files.Select(f => Path.GetFileName(f.Path)));
+        var names = string.Join(", ", report.Files.Select(PartNames.Label));
         int have = report.Files.Count;
         int expected = have;
         if (report.Info.TryGetValue("parts", out var recorded) && int.TryParse(recorded, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > have)
@@ -671,18 +672,10 @@ public static class HealthScanner
         string lead = have == expected
             ? have.ToString(CultureInfo.InvariantCulture) + " parts"
             : have.ToString(CultureInfo.InvariantCulture) + " of " + expected.ToString(CultureInfo.InvariantCulture) + " parts";
-        string hashed = HashedSummary(report.BytesHashed, report.TotalBytes);
+        string hashed = Fmt.HashedOf(report.BytesHashed, report.TotalBytes);
         report.Info["part_files"] = names;
         report.Info["hashed"] = hashed;
-        report.Add(Severity.Info, "split-summary", lead + " (" + names + "). Hashed " + hashed + ".");
-    }
-
-    private static string HashedSummary(long done, long total)
-    {
-        const double gb = 1024d * 1024d * 1024d;
-        if (done >= gb || total >= gb)
-            return (done / gb).ToString("0.0", CultureInfo.InvariantCulture) + " GB of " + (total / gb).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
-        return Fmt.Bytes(done) + " of " + Fmt.Bytes(total);
+        report.Add(Severity.Info, "split-summary", "Coverage: " + lead + " (" + names + "). Hashed " + hashed + ".");
     }
 
     private static string MetaText(object? value)
@@ -765,6 +758,37 @@ public static class Fmt
         return (done / unit).ToString("0.0", CultureInfo.InvariantCulture) + " / " + (total / unit).ToString("0.0", CultureInfo.InvariantCulture)
             + (gb ? " GB (" : " MB (") + pct.ToString(CultureInfo.InvariantCulture) + "%)";
     }
+
+    /// <summary>One phase against the real size of every part: "Checking tensors... 20.1 / 42.4 GB (47%)".</summary>
+    public static string PhaseLine(string stage, long done, long total)
+    {
+        string phase = string.Equals(stage, "hash", StringComparison.Ordinal) ? "Hashing" : "Checking tensors";
+        return phase + "... " + ProgressBytes(done, total);
+    }
+
+    /// <summary>"1.0 GB of 2.0 GB (1073741824 of 2147483648 bytes)", or KB/MB under 1 GB, plus the exact byte counts.</summary>
+    public static string HashedOf(long done, long total)
+    {
+        const double gb = 1024d * 1024d * 1024d;
+        string amount = (done >= gb || total >= gb)
+            ? (done / gb).ToString("0.0", CultureInfo.InvariantCulture) + " GB of " + (total / gb).ToString("0.0", CultureInfo.InvariantCulture) + " GB"
+            : Bytes(done) + " of " + Bytes(total);
+        return amount + " (" + done.ToString(CultureInfo.InvariantCulture) + " of " + total.ToString(CultureInfo.InvariantCulture) + " bytes)";
+    }
+}
+
+/// <summary>The name to show for one part: the original part name when the caller supplied one.</summary>
+internal static class PartNames
+{
+    public static string Label(FileReport file)
+    {
+        if (!string.IsNullOrWhiteSpace(file.SourceName))
+        {
+            var name = Path.GetFileName(file.SourceName.Trim());
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+        }
+        return Path.GetFileName(file.Path);
+    }
 }
 
 /// <summary>Byte ranges read from one file; UnionLength counts overlapping ranges once.</summary>
@@ -795,22 +819,23 @@ internal sealed class ReadRanges
     }
 }
 
-/// <summary>Bytes finished across every part of one multi-part scan. Tensor progress stays within the file total; hashing continues from there.</summary>
+/// <summary>
+/// Bytes finished for one phase of a multi-part scan, measured against the real size of every part.
+/// Tensor bytes can finish below that size because headers are not tensor data. Hash bytes count the files themselves.
+/// </summary>
 internal sealed class CoverageMeter
 {
     private long _tensor;
     private long _hashed;
     public long FilesTotal { get; }
-    public long WorkTotal { get; }
 
     public CoverageMeter(long filesTotal)
     {
         FilesTotal = filesTotal < 0 ? 0 : filesTotal;
-        WorkTotal = FilesTotal > long.MaxValue / 2 ? long.MaxValue : FilesTotal * 2;
     }
 
     public void AddTensor(long n) { if (n > 0) Interlocked.Add(ref _tensor, n); }
     public void AddHashed(long n) { if (n > 0) Interlocked.Add(ref _hashed, n); }
     public long TensorShown => Math.Min(Interlocked.Read(ref _tensor), FilesTotal);
-    public long HashShown => FilesTotal + Math.Min(Interlocked.Read(ref _hashed), FilesTotal);
+    public long HashShown => Math.Min(Interlocked.Read(ref _hashed), FilesTotal);
 }

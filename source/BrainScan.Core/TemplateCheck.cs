@@ -185,7 +185,7 @@ internal static class TemplateCheck
             ctx.Templates.Add(new TemplateText { Source = source, Text = text, Sha256 = sha });
             acc.Detail(source + ": " + text.Length.ToString("N0", CultureInfo.InvariantCulture) + " characters, SHA-256 " + sha + ".");
             acc.Data(source, text.Length.ToString(CultureInfo.InvariantCulture) + " chars");
-            Inspect(acc, source, text, isOllamaSystem: source.StartsWith("Ollama system", StringComparison.Ordinal));
+            Inspect(acc, source, text, isOllamaSystem: SourceIsSystemPrompt(source));
         }
 
         CompareOnline(ctx, acc, sources);
@@ -199,15 +199,28 @@ internal static class TemplateCheck
         return acc.Result;
     }
 
+    /// <summary>True for an Ollama SYSTEM layer and for a GGUF system-prompt metadata key.</summary>
+    internal static bool SourceIsSystemPrompt(string source)
+    {
+        if (source.StartsWith("Ollama system", StringComparison.Ordinal)) return true;
+        const string prefix = "GGUF ";
+        if (!source.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var rest = source.Substring(prefix.Length);
+        int inAt = rest.IndexOf(" in ", StringComparison.Ordinal);
+        var key = inAt >= 0 ? rest.Substring(0, inAt) : rest;
+        return MetaValue.IsSystemPrompt(key);
+    }
+
     /// <summary>Runs the local template inspection and records a Bad or Warning finding. Used for every distinct text in a multi-part scan.</summary>
-    internal static void InspectIntoReport(ModelReport report, string source, string text, bool isOllamaSystem)
+    internal static Finding? InspectIntoReport(ModelReport report, string source, string text, bool isOllamaSystem)
     {
         var acc = new Accum(3, "template", "Chat template");
         Inspect(acc, source, text, isOllamaSystem);
-        if (acc.Result.Status == CheckStatus.Bad)
-            report.Add(Severity.Bad, "template", acc.Result.Reason);
-        else if (acc.Result.Status == CheckStatus.Warning)
-            report.Add(Severity.Warning, "template", acc.Result.Reason);
+        if (acc.Result.Status is not (CheckStatus.Bad or CheckStatus.Warning)) return null;
+        var severity = acc.Result.Status == CheckStatus.Bad ? Severity.Bad : Severity.Warning;
+        var finding = new Finding(severity, "template", acc.Result.Reason);
+        report.Findings.Add(finding);
+        return finding;
     }
 
     private static void Inspect(Accum acc, string source, string text, bool isOllamaSystem)

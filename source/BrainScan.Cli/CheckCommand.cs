@@ -240,8 +240,9 @@ internal static class CheckCommand
             : throw new ArgumentException(flag + " needs a positive whole number.");
 
     /// <summary>
-    /// Progress on stderr. Per-tensor "Scanning ..." updates redraw one line on a live console and are
-    /// skipped in logs and pipes, so a 400-tensor model doesn't print 400 lines.
+    /// Progress on stderr. A live console keeps one spinner line. Redirected progress is written on
+    /// each 10% step or every few seconds, and the 100% line is always written once. Per-tensor
+    /// "Scanning name (3/400)" ticks stay off the log so a large model does not print one line per tensor.
     /// </summary>
     internal sealed class LineProgress : IProgress<string>
     {
@@ -268,6 +269,15 @@ internal static class CheckCommand
         private readonly bool _live;
         private int _pending;
         private readonly LiveSpinner? _spinner;
+        private string _phase = "";
+        private int _bucket = -1;
+        private long _lastMs;
+        private string? _lastEmitted;
+        /// <summary>Test clock. Production uses <see cref="Environment.TickCount64"/>.</summary>
+        internal Func<long>? ClockOverride;
+        /// <summary>Minimum time between redirected progress lines that stay inside one 10% step.</summary>
+        internal int IntervalMs = 3000;
+
         public LineProgress(TextWriter err, bool live, LiveSpinner? spinner = null) { _err = err; _live = live; _spinner = spinner; }
         public void Report(string value)
         {
@@ -275,12 +285,22 @@ internal static class CheckCommand
             if (_spinner is { Enabled: true }) { _spinner.Status(Friendly(value)); return; }
             lock (_err)
             {
-                if (Tick.IsMatch(value) || value.StartsWith("Hashing ", StringComparison.Ordinal))
+                if (Tick.IsMatch(value))
                 {
                     if (!_live) return;
-                    var safe = TextSanitizer.Clean(value); var line = safe.Length > 100 ? safe[..100] : safe;
-                    _err.Write("\r" + line.PadRight(Math.Max(_pending, line.Length)));
-                    _pending = Math.Max(_pending, line.Length);
+                    WriteOver(value);
+                    return;
+                }
+                if (IsByteProgress(value))
+                {
+                    if (_live)
+                    {
+                        WriteOver(value);
+                        return;
+                    }
+                    if (!ShouldEmitRedirected(value)) return;
+                    Finish();
+                    _err.WriteLine(TextSanitizer.Clean(value));
                     return;
                 }
                 Finish();
@@ -292,6 +312,58 @@ internal static class CheckCommand
             if (_pending == 0) return;
             _err.Write("\r" + new string(' ', _pending) + "\r");
             _pending = 0;
+        }
+
+        private void WriteOver(string value)
+        {
+            var safe = TextSanitizer.Clean(value);
+            var line = safe.Length > 100 ? safe[..100] : safe;
+            _err.Write("\r" + line.PadRight(Math.Max(_pending, line.Length)));
+            _pending = Math.Max(_pending, line.Length);
+        }
+
+        private bool ShouldEmitRedirected(string value)
+        {
+            string phase = ProgressPhase(value);
+            int pct = ProgressPercent(value);
+            int bucket = pct < 0 ? -1 : Math.Min(10, pct / 10);
+            long now = ClockOverride?.Invoke() ?? Environment.TickCount64;
+            bool phaseChanged = !string.Equals(phase, _phase, StringComparison.Ordinal);
+            bool complete = pct >= 100;
+            bool bucketChanged = bucket >= 0 && bucket != _bucket;
+            bool textChanged = !string.Equals(value, _lastEmitted, StringComparison.Ordinal);
+            bool timed = now - _lastMs >= IntervalMs;
+            bool emit = phaseChanged || (complete && textChanged) || bucketChanged || (timed && textChanged);
+            if (!emit) return false;
+            _phase = phase;
+            _bucket = bucket;
+            _lastMs = now;
+            _lastEmitted = value;
+            return true;
+        }
+
+        internal static bool IsByteProgress(string value) =>
+            value.StartsWith("Checking tensors", StringComparison.Ordinal)
+            || value.StartsWith("Hashing", StringComparison.Ordinal)
+            || (value.StartsWith("Scanning ", StringComparison.Ordinal)
+                && value.Contains(" / ", StringComparison.Ordinal)
+                && (value.Contains(" GB", StringComparison.Ordinal) || value.Contains(" MB", StringComparison.Ordinal)));
+
+        internal static string ProgressPhase(string value)
+        {
+            if (value.StartsWith("Checking tensors", StringComparison.Ordinal)) return "tensors";
+            if (value.StartsWith("Hashing", StringComparison.Ordinal)) return "hash";
+            if (value.StartsWith("Scanning ", StringComparison.Ordinal)) return "scan";
+            return "other";
+        }
+
+        internal static int ProgressPercent(string value)
+        {
+            int close = value.LastIndexOf("%)", StringComparison.Ordinal);
+            if (close < 0) return -1;
+            int open = value.LastIndexOf('(', close);
+            if (open < 0 || open + 1 >= close) return -1;
+            return int.TryParse(value.AsSpan(open + 1, close - open - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var pct) ? pct : -1;
         }
     }
 }

@@ -52,6 +52,8 @@ public sealed class FileReport
     public long TrailingZeroBytes { get; set; }
     public string? Sha256 { get; set; }
     public bool HeaderOk { get; set; }
+    /// <summary>Original part name when the file on disk has another name, such as an Ollama blob.</summary>
+    public string? SourceName { get; init; }
 }
 
 /// <summary>Result for one model (a single file or a full split set).</summary>
@@ -84,6 +86,8 @@ public sealed class ModelReport
     public long BytesHashed { get; set; }
     public TimeSpan Elapsed { get; set; }
     public string? ContentRoot { get; set; }
+    /// <summary>Template and system-prompt texts inspected during a multi-part scan, paired with the finding they produced.</summary>
+    internal List<(string Text, Finding Finding)> PartPromptHits { get; } = new();
 
     public Verdict Verdict => Findings.Count == 0 ? Verdict.Good : (Verdict)(int)Findings.Max(f => f.Severity);
 

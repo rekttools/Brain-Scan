@@ -19,7 +19,7 @@ Examples:
   brainscan check --ollama qwen3.5:2b-q8_0
 
 Every scan reads and checks every byte of the file to verify integrity. It stays on this machine and does not load the model.
-brainscan check --full goes online to check sources, loads the model, and runs the prompt tests. A full file read does not need --full.
+brainscan check --full goes online to check sources, loads the model, and runs the prompt tests.
 
 Usage:
   brainscan [options] <file-or-folder> [more files or folders]
@@ -55,9 +55,8 @@ Output:
   manifests-v2 (preferred) and the legacy manifests folder next to the blobs. A blob that no manifest
   lists shows "(not in any manifest)".
   A single file and a model split across parts are both read in full. Every tensor byte is checked.
-  That does not turn on check --full. check hashes every byte of the file. A plain scan hashes a
-  split model, and hashes a single file when you pass --sha256.
-  --quick is not an option. Passing it is an error, including together with --full.
+  check hashes every byte of the file. A plain scan hashes a split model, and hashes a single file
+  when you pass --sha256.
   --no-banner          Do not show the startup banner.
   --pause              Wait for Enter before closing (interactive terminals only).
   --version, -h, --help
@@ -95,11 +94,10 @@ Full model check:
   --report FILE        Also save a report. .json gives JSON, anything else gives Markdown.
   --force              Allow --report to replace an existing file.
   --full               For check: goes online to check sources, loads the model, and runs the prompt tests. Turns on --online, --load-test and --prompt-tests together.
-                       The file is already read in full without --full. --full does not stay offline.
+                       The file is already read in full. This switch adds the online, load, and prompt checks.
   --threads, --expect-sha256
                        Same as the health scan. check always hashes the whole file and reads every tensor.
-  --quick is not an option. Passing it is an error, including together with --full.
-  A single file and a model split across parts are both read and hashed in full during check. That does not turn on --full.
+  A single file and a model split across parts are both read and hashed in full during check.
 
 What Brain Scan can't check:
   Malware isn't checked because a GGUF can't run code on its own. The real risk spots are the chat
@@ -159,11 +157,10 @@ Options:
   --force              Allow --report to replace an existing file.
   --full               Turn on --online, --load-test and --prompt-tests together.
                        Goes online to check sources, loads the model, and runs the prompt tests.
-                       The file is already read in full without --full.
+                       The file is already read in full. This switch adds the online, load, and prompt checks.
   --threads, --expect-sha256
                        Same as the health scan. check always hashes the whole file and reads every tensor.
-  --quick is not an option. Passing it is an error, including together with --full.
-  A single file and a model split across parts are both read and hashed in full during check. That does not turn on --full.
+  A single file and a model split across parts are both read and hashed in full during check.
 
 Full model check:
   brainscan check <file.gguf> [options]
@@ -252,7 +249,7 @@ What Brain Scan can't check:
             else if (!a.Quiet && !a.Json) stderr.WriteLine(scanHead);
             var shortLabel = blobNames is null ? null : OllamaNameIndex.ShortLabel(f, blobNames);
             IProgress<ScanProgress>? prog = live ? new SyncProgress(p => spinner!.Status(p.OverallTotal > 0
-                ? $"Scanning {TextSanitizer.Clean(shortLabel ?? p.File)}... {Fmt.ProgressBytes(p.OverallDone, p.OverallTotal)} ({i + 1}/{files.Count})"
+                ? Fmt.PhaseLine(p.Stage, p.OverallDone, p.OverallTotal) + $" ({i + 1}/{files.Count})"
                 : p.Stage == "hash"
                 ? $"Hashing {TextSanitizer.Clean(shortLabel ?? p.File)}... {Fmt.ProgressBytes(p.BytesRead, p.BytesTotal)} ({i + 1}/{files.Count})"
                 : $"Scanning {TextSanitizer.Clean(shortLabel ?? p.File)} ({p.TensorsDone}/{p.TensorsTotal}) ({i + 1}/{files.Count})")) : null;
