@@ -110,7 +110,8 @@ public static partial class Tests
             var retired = Path.Combine(RetiredRoot(), "brainscan.exe");
             var (retiredCode, retiredOut, retiredErr) = PowerShellFile(script, "-DryRun", "-ExePath", retired);
             True(retiredCode != 0, "retired path must fail");
-            True((retiredErr + retiredOut).Contains("retired projects folder", StringComparison.OrdinalIgnoreCase), retiredErr + retiredOut);
+            True((retiredErr + retiredOut).Contains("cannot be registered", StringComparison.OrdinalIgnoreCase), retiredErr + retiredOut);
+            True(!(retiredErr + retiredOut).Contains("retired projects folder", StringComparison.OrdinalIgnoreCase), retiredErr + retiredOut);
 
             var (uCode, uOut, uErr) = PowerShellFile(uninstall, "-DryRun");
             Eq(0, uCode, uErr + uOut);

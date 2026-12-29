@@ -314,8 +314,15 @@ public static partial class Tests
         Eq(0L, alone.BytesHashed, "a single file is not hashed unless asked");
 
         long seenTotal = 0;
+        long seenDone = 0;
         var options = new ScanOptions();
-        var set = HealthScanner.Scan(part1, options, new InlineProgress(p => { if (p.OverallTotal > seenTotal) seenTotal = p.OverallTotal; }));
+        var set = HealthScanner.Scan(part1, options, new InlineProgress(p =>
+        {
+            if (p.OverallTotal <= 0) return;
+            if (p.OverallDone > p.OverallTotal) throw new Exception("progress past the file total: " + p.OverallDone + " / " + p.OverallTotal);
+            if (p.OverallTotal > seenTotal) seenTotal = p.OverallTotal;
+            if (p.OverallDone > seenDone) seenDone = p.OverallDone;
+        }));
         Eq(ScanMode.Full, options.Mode, "caller mode unchanged");
         True(!options.HashFiles, "caller hash flag restored");
         True(!options.ReadEntire, "caller entire flag restored");
@@ -323,7 +330,8 @@ public static partial class Tests
         Eq(ScanMode.Full, set.Mode, "report is full");
         long size = new FileInfo(part1).Length + new FileInfo(part2).Length;
         Eq(size, set.BytesHashed, "hashed every byte");
-        Eq(size * 2, seenTotal, "progress spans both passes");
+        Eq(size, seenTotal, "progress total is the size of all parts");
+        Eq(size, seenDone, "hashing finishes at the real total");
         var tensor = set.Tensors.Single(t => t.Name == "blk.0.ffn.weight");
         Eq((long)n * 4, tensor.BytesRead, "whole tensor");
         Eq(1L, tensor.NaNCount, "nan");
