@@ -3,7 +3,7 @@
 # On Windows, also builds the WiX MSI. On other systems the MSI step is skipped.
 # Usage (from the repo root):  sh installer/publish.sh [version]
 set -eu
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.0.1}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export NUGET_PACKAGES="$ROOT/source/packages-cache" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 OUT="$ROOT/releases/$VERSION"
@@ -22,18 +22,40 @@ done
 cp "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$OUT/"
 cp -R "$ROOT/terminal-profile/." "$OUT/terminal-profile/"
 cp "$ROOT/assets/icon/Brain-Scan.ico" "$OUT/terminal-profile/icon/Brain-Scan.ico"
+cp "$ROOT/assets/icon/Brain-Scan.ico" "$OUT/win-x64/Brain-Scan.ico"
 cp "$ROOT/installer/install-context-menu.ps1" "$ROOT/installer/uninstall-context-menu.ps1" "$OUT/context-menu/"
-cp "$OUT/win-x64/brainscan.exe" "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$ROOT/dev-logs/msi-work/payload/"
+cp "$OUT/win-x64/brainscan.exe" "$OUT/win-x64/Brain-Scan.ico" "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$ROOT/dev-logs/msi-work/payload/"
 cp -R "$OUT/context-menu/." "$ROOT/dev-logs/msi-work/payload/context-menu/"
 cp -R "$OUT/terminal-profile/." "$ROOT/dev-logs/msi-work/payload/terminal-profile/"
 
-WIX='C:\Projects\_Active_\Rekt.tools\Rekt Desk\dev-logs\work\wpf-1.14.0-additions\installer\msi-build\tools\wix.exe'
-if [ -n "${WINDIR:-}" ] && [ -f "$WIX" ]; then
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ROOT/installer/build-msi.ps1" \
-    -Version "$VERSION" -PayloadDir "$ROOT/dev-logs/msi-work/payload" \
-    -OutMsi "$OUT/BrainScan-$VERSION-win-x64.msi" -SourceExe "$OUT/win-x64/brainscan.exe"
+find_wix() {
+  if command -v wix >/dev/null 2>&1; then
+    command -v wix
+    return 0
+  fi
+  prof="${USERPROFILE:-${HOME:-}}"
+  if [ -n "$prof" ] && [ -f "$prof/.dotnet/tools/wix.exe" ]; then
+    printf '%s\n' "$prof/.dotnet/tools/wix.exe"
+    return 0
+  fi
+  if [ -n "$prof" ] && [ -f "$prof/.dotnet/tools/wix" ]; then
+    printf '%s\n' "$prof/.dotnet/tools/wix"
+    return 0
+  fi
+  return 1
+}
+
+if [ -n "${WINDIR:-}" ]; then
+  if WIX_FOUND="$(find_wix)"; then
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ROOT/installer/build-msi.ps1" \
+      -Version "$VERSION" -PayloadDir "$ROOT/dev-logs/msi-work/payload" \
+      -OutMsi "$OUT/BrainScan-$VERSION-win-x64.msi" -SourceExe "$OUT/win-x64/brainscan.exe" \
+      -WixPath "$WIX_FOUND"
+  else
+    echo "MSI skipped: WiX was not found on PATH or in the current user's dotnet tools."
+  fi
 else
-  echo "MSI skipped: WiX build runs on Windows when wix.exe is present."
+  echo "MSI skipped: WiX build runs on Windows."
 fi
 
 python3 - "$ROOT" "$OUT" "$VERSION" <<'PY'
@@ -45,6 +67,7 @@ def files(kind):
         rows.append({"rel": rel.replace("\\", "/"), "src": src})
     if kind == "zip":
         add("brainscan.exe", os.path.join(out, "win-x64", "brainscan.exe"))
+        add("Brain-Scan.ico", os.path.join(out, "win-x64", "Brain-Scan.ico"))
         for rel in ("README.md", "LICENSE", "THIRD-PARTY-NOTICES.md"):
             add(rel, os.path.join(out, rel))
         for folder in ("context-menu", "terminal-profile"):

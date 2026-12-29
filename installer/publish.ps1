@@ -1,6 +1,6 @@
 # Builds self-contained Brain Scan  packages: Windows exe, Linux binary, zip, tar.gz, MSI, and SHA256SUMS.txt.
-# Usage (from the repo root):  powershell -NoProfile -ExecutionPolicy Bypass -File installer\publish.ps1 -Version 1.0.0
-param([string]$Version = "1.0.0")
+# Usage (from the repo root):  powershell -NoProfile -ExecutionPolicy Bypass -File installer\publish.ps1 -Version 1.0.1
+param([string]$Version = "1.0.1")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $env:NUGET_PACKAGES = Join-Path $root "source\packages-cache"
@@ -30,6 +30,7 @@ $prof = Join-Path $outRoot "terminal-profile"
 New-Item -ItemType Directory -Force -Path (Join-Path $prof "icon") | Out-Null
 Copy-Item -Recurse -Force (Join-Path $root "terminal-profile\*") $prof
 Copy-Item -Force (Join-Path $root "assets\icon\Brain-Scan.ico") (Join-Path $prof "icon\Brain-Scan.ico")
+Copy-Item -Force (Join-Path $root "assets\icon\Brain-Scan.ico") (Join-Path $outRoot "win-x64\Brain-Scan.ico")
 $cm = Join-Path $outRoot "context-menu"
 New-Item -ItemType Directory -Force -Path $cm | Out-Null
 Copy-Item -Force (Join-Path $root "installer\install-context-menu.ps1"), (Join-Path $root "installer\uninstall-context-menu.ps1") $cm
@@ -40,6 +41,7 @@ if ($pdb.Count -gt 0) { throw ("A debug file was published: " + ($pdb.FullName -
 $payload = Join-Path $root "dev-logs\msi-work\payload"
 New-Item -ItemType Directory -Force -Path $payload, (Join-Path $payload "context-menu"), (Join-Path $payload "terminal-profile\icon") | Out-Null
 Copy-Item -Force (Join-Path $outRoot "win-x64\brainscan.exe") (Join-Path $payload "brainscan.exe")
+Copy-Item -Force (Join-Path $outRoot "win-x64\Brain-Scan.ico") (Join-Path $payload "Brain-Scan.ico")
 Copy-Item -Force (Join-Path $outRoot "README.md"), (Join-Path $outRoot "LICENSE"), (Join-Path $outRoot "THIRD-PARTY-NOTICES.md") $payload
 Copy-Item -Recurse -Force (Join-Path $outRoot "context-menu\*") (Join-Path $payload "context-menu")
 Copy-Item -Recurse -Force (Join-Path $outRoot "terminal-profile\*") (Join-Path $payload "terminal-profile")
@@ -73,6 +75,7 @@ function Write-Manifest([string]$path, [string]$kind, [string]$out, [string]$pre
 
 $zipFiles = New-Object System.Collections.Generic.List[object]
 Add-PackFile $zipFiles "brainscan.exe" (Join-Path $outRoot "win-x64\brainscan.exe")
+Add-PackFile $zipFiles "Brain-Scan.ico" (Join-Path $outRoot "win-x64\Brain-Scan.ico")
 Add-PackFile $zipFiles "README.md" (Join-Path $outRoot "README.md")
 Add-PackFile $zipFiles "LICENSE" (Join-Path $outRoot "LICENSE")
 Add-PackFile $zipFiles "THIRD-PARTY-NOTICES.md" (Join-Path $outRoot "THIRD-PARTY-NOTICES.md")

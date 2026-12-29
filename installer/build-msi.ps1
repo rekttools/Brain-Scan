@@ -1,20 +1,38 @@
 # Builds the per-machine Brain Scan MSI with WiX 5 and checks an administrative extract.
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-msi.ps1 -Version 1.0.0 -PayloadDir <dir> -OutMsi <msi> -SourceExe <brainscan.exe>
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-msi.ps1 -Version 1.0.1 -PayloadDir <dir> -OutMsi <msi> -SourceExe <brainscan.exe>
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.0.1",
     [string]$PayloadDir = "",
     [string]$OutMsi = "",
-    [string]$WixPath = "C:\Projects\_Active_\Rekt.tools\Rekt Desk\dev-logs\work\wpf-1.14.0-additions\installer\msi-build\tools\wix.exe",
+    [string]$WixPath = "",
     [string]$PdbPath = "",
     [string]$SourceExe = ""
 )
 $ErrorActionPreference = "Stop"
+
+function Resolve-WixTool([string]$Explicit) {
+    if (-not [string]::IsNullOrWhiteSpace($Explicit)) {
+        if (-not (Test-Path -LiteralPath $Explicit -PathType Leaf)) { throw "WiX was not found at $Explicit" }
+        return (Resolve-Path -LiteralPath $Explicit).Path
+    }
+    $cmd = Get-Command -Name "wix" -CommandType Application -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) {
+        return (Resolve-Path -LiteralPath $cmd.Source).Path
+    }
+    $profile = [Environment]::GetFolderPath("UserProfile")
+    if (-not [string]::IsNullOrWhiteSpace($profile)) {
+        $tool = Join-Path $profile ".dotnet\tools\wix.exe"
+        if (Test-Path -LiteralPath $tool -PathType Leaf) { return (Resolve-Path -LiteralPath $tool).Path }
+    }
+    throw "WiX was not found. Pass -WixPath, or use wix on PATH, or wix.exe in the current user's .dotnet\tools folder."
+}
+
 $root = Split-Path -Parent $PSScriptRoot
+$WixPath = Resolve-WixTool $WixPath
 if ([string]::IsNullOrWhiteSpace($PayloadDir)) { $PayloadDir = Join-Path $root "dev-logs\msi-work\payload" }
 if ([string]::IsNullOrWhiteSpace($OutMsi)) { $OutMsi = Join-Path $root ("releases\" + $Version + "\BrainScan-" + $Version + "-win-x64.msi") }
 if ([string]::IsNullOrWhiteSpace($PdbPath)) { $PdbPath = Join-Path $root "dev-logs\msi-work\BrainScan.wixpdb" }
 if ([string]::IsNullOrWhiteSpace($SourceExe)) { $SourceExe = Join-Path $root ("releases\" + $Version + "\win-x64\brainscan.exe") }
-if (-not (Test-Path -LiteralPath $WixPath)) { throw "WiX was not found at $WixPath" }
 if (-not (Test-Path -LiteralPath $SourceExe)) { throw "Source brainscan.exe was not found at $SourceExe" }
 
 $parts = @($Version.Split('.'))

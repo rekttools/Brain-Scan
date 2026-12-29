@@ -7,10 +7,9 @@ namespace RektTools.Banner;
 public enum BannerColor { TrueColor, Ansi16, Ansi256, Mono }
 
 /// <summary>
-/// The official rekt.tools CLI startup banner, locked in by Jus on 2026-12-18:
-/// Official Branding\rekt.tools\Logo\CLI\CLI_Logo_Final.txt (the v3
-/// Braille banner), the 15-line monochrome Unicode Braille banner (v3 three-candle mohawk skull +
-/// REKT.TOOLS braille wordmark), followed by the tool name and the version line. The banner is
+/// The official rekt.tools CLI startup banner.
+/// The 15-line monochrome Unicode Braille banner (v3 three-candle mohawk skull and
+/// the rekt.tools braille wordmark), followed by the tool name and the version line. The banner is
 /// monochrome in every color mode, with no ANSI codes.
 /// </summary>
 public static class RektBanner
@@ -23,7 +22,7 @@ public static class RektBanner
     public const string Muted = "8B95A7";
 
     /// <summary>
-    /// Exact copy of CLI_Logo_Final.txt (15 lines, 80 columns max), written as Unicode escapes
+    /// Exact copy of the official 15-line Braille banner (80 columns max), written as Unicode escapes
     /// so the Braille characters (U+2800..U+28FF) survive any source-file encoding.
     /// </summary>
     public static readonly string[] BrailleBanner =

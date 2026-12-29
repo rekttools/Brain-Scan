@@ -14,6 +14,9 @@
         <Component Id="CmpBrainscanExe" Guid="*">
           <File Id="FilBrainscanExe" Source="$(var.PayloadDir)\brainscan.exe" KeyPath="yes" />
         </Component>
+        <Component Id="CmpIcon" Guid="*">
+          <File Id="FilIcon" Source="$(var.PayloadDir)\Brain-Scan.ico" KeyPath="yes" />
+        </Component>
         <Component Id="CmpReadme" Guid="*">
           <File Id="FilReadme" Source="$(var.PayloadDir)\README.md" KeyPath="yes" />
         </Component>
@@ -62,6 +65,7 @@
     </StandardDirectory>
     <Feature Id="Main" Level="1">
       <ComponentRef Id="CmpBrainscanExe" />
+      <ComponentRef Id="CmpIcon" />
       <ComponentRef Id="CmpReadme" />
       <ComponentRef Id="CmpLicense" />
       <ComponentRef Id="CmpNotices" />
