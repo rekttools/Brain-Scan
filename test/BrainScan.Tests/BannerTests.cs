@@ -7,11 +7,18 @@ public static partial class Tests
 {
     private static string? NoEnv(string _) => null;
 
-    private const string OfficialBrailleBanner = @"C:\Projects\Official Branding\rekt.tools\Logo\CLI\CLI_Logo_Final.txt";
-
     private static readonly BannerColor[] AllModes = { BannerColor.TrueColor, BannerColor.Ansi16, BannerColor.Ansi256, BannerColor.Mono };
 
-    private static string[] BannerLines(BannerColor mode, string? version = "brainscan 1.0.0", string name = "brain scan")
+    private static string OfficialBannerPath()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "test", "fixtures", "official-cli-banner-v3.txt")))
+            dir = dir.Parent;
+        if (dir is null) throw new FileNotFoundException("official-cli-banner-v3.txt is missing from test/fixtures.");
+        return Path.Combine(dir.FullName, "test", "fixtures", "official-cli-banner-v3.txt");
+    }
+
+    private static string[] BannerLines(BannerColor mode, string? version = "brainscan 1.0.1", string name = "brain scan")
         => RektBanner.Render(name, version, mode).Split('\n');
 
     public static void Banner_IsTheOfficial15LineBrailleBanner()
@@ -29,20 +36,19 @@ public static partial class Tests
             }
             True(rows.Take(15).Any(l => l.Contains('\u28FF')), mode + " has full Braille cells");
         }
-        if (File.Exists(OfficialBrailleBanner))
-        {
-            var official = File.ReadAllText(OfficialBrailleBanner, new UTF8Encoding(false)).Replace("\r\n", "\n");
-            Eq(official, string.Join("\n", RektBanner.BrailleBanner) + "\n", "built-in banner matches the official file byte for byte");
-        }
+        var officialPath = OfficialBannerPath();
+        True(File.Exists(officialPath), "official banner fixture is present");
+        var official = File.ReadAllText(officialPath, new UTF8Encoding(false)).Replace("\r\n", "\n");
+        Eq(official, string.Join("\n", RektBanner.BrailleBanner) + "\n", "built-in banner matches the official file byte for byte");
     }
 
     public static void Banner_IsMonochromeWithNoAnsiInAnyMode()
     {
-        var mono = RektBanner.Render("brain scan", "brainscan 1.0.0", BannerColor.Mono);
+        var mono = RektBanner.Render("brain scan", "brainscan 1.0.1", BannerColor.Mono);
         True(!mono.Contains('\u001b'), "no escape codes in mono");
         foreach (var mode in AllModes)
         {
-            var s = RektBanner.Render("brain scan", "brainscan 1.0.0", mode);
+            var s = RektBanner.Render("brain scan", "brainscan 1.0.1", mode);
             True(!s.Contains('\u001b'), mode + " has no ANSI escape codes");
             Eq(mono, s, mode + " renders the same monochrome banner");
         }
@@ -57,7 +63,7 @@ public static partial class Tests
             Eq(19, rows.Length, mode + ": 15 banner lines + blank line + tool name + version line + trailing newline");
             Eq("", rows[15], mode + " blank line under the banner");
             Eq("brain scan", rows[16], mode + " tool name below the banner");
-            Eq("brainscan 1.0.0", rows[17], mode + " version line below the tool name");
+            Eq("brainscan 1.0.1", rows[17], mode + " version line below the tool name");
             Eq("", rows[18], mode + " trailing newline");
             var all = string.Join("\n", rows);
             True(!all.Contains("LOCAL TOOLS", StringComparison.Ordinal), mode + " no old tagline");

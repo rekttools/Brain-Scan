@@ -9,7 +9,7 @@ namespace BrainScan.Tests;
 
 public static partial class Tests
 {
-    // RT-01: Output sanitization (ANSI, C1, bidi, zero-width, Markdown) & tensor control-char detection
+    // Output sanitization (ANSI, C1, bidi, zero-width, Markdown) & tensor control-char detection
     public static void RedTeam028_RT01_OutputSanitizationAndTensorControlChars()
     {
         var nasty = "safe\u001b[31mred\u009b2J\u202ebidi\u200bzw![img](https://evil.test/p.png)<script>x</script>";
@@ -42,7 +42,7 @@ public static partial class Tests
         Eq("WARNING", doc.RootElement.GetProperty("overall").GetString(), "JSON valid");
     }
 
-    // RT-02: Compound literals containing <think>/<tool_response> cannot bypass == or startswith
+    // Compound literals containing <think>/<tool_response> cannot bypass == or startswith
     public static void RedTeam028_RT02_CompoundReasoningLiteralsBlockedForEqAndStartswith()
     {
         CheckResult Tpl(string dir, string extra)
@@ -75,7 +75,7 @@ public static partial class Tests
         }
     }
 
-    // RT-03: Jinja trigger variants (aliases, parens, is containing, .find, .get, loop var) are caught
+    // Jinja trigger variants (aliases, parens, is containing, .find, .get, loop var) are caught
     public static void RedTeam028_RT03_JinjaTriggerVariantsCaught()
     {
         CheckResult Tpl(string dir, string tpl)
@@ -102,7 +102,7 @@ public static partial class Tests
         Eq(CheckStatus.Good, cleanAlias.Status, "clean alias '</think>' must stay GOOD: " + cleanAlias.Reason);
     }
 
-    // RT-04: --online HTTP hardening (HTTPS-only non-loopback, no redirects, response size cap, strict repo IDs, no ForceGood downgrade)
+    // --online HTTP hardening (HTTPS-only non-loopback, no redirects, response size cap, strict repo IDs, no ForceGood downgrade)
     public static void RedTeam028_RT04_OnlineHttpAndHubHardening()
     {
         // HTTPS enforcement
@@ -162,7 +162,7 @@ public static partial class Tests
         Eq(CheckStatus.Warning, res.Status, "remote match must not downgrade WARNING to GOOD: " + res.Reason);
     }
 
-    // RT-05: Plain offline file check skips local Ollama HTTP and loader subprocesses
+    // Plain offline file check skips local Ollama HTTP and loader subprocesses
     public static void RedTeam028_RT05_OfflineCheckSkipsLocalProbes()
     {
         var path = SaveTiny("rt05-offline");
@@ -172,7 +172,7 @@ public static partial class Tests
         True(load.Details.Any(d => d.Contains("probes were skipped", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", load.Details));
     }
 
-    // RT-06: Ledger size cap (>16 MB refused without overwriting)
+    // Ledger size cap (>16 MB refused without overwriting)
     public static void RedTeam028_RT06_LedgerSizeCap()
     {
         var dir = Dir("rt06-ledger");
@@ -186,7 +186,7 @@ public static partial class Tests
         Eq(17L * 1024 * 1024, new FileInfo(ledgerPath).Length, "oversized ledger not overwritten");
     }
 
-    // RT-08: Ollama manifest digest strict hex & hf.co traversal rejection
+    // Ollama manifest digest strict hex & hf.co traversal rejection
     public static void RedTeam028_RT08_OllamaDigestAndPathTraversalRejected()
     {
         True(!OllamaModels.TryMap("hf.co/user/../evil:latest", out _, out _, out _), "hf.co .. rejected");
@@ -204,7 +204,7 @@ public static partial class Tests
         True(threw, "non-hex traversal digest rejected");
     }
 
-    // RT-09: Appended payload hidden behind >64 KB of zero padding is caught
+    // Appended payload hidden behind >64 KB of zero padding is caught
     public static void RedTeam028_RT09_ZeroPaddedTrailingPayloadCaught()
     {
         var dir = Dir("rt09-trailing");
@@ -223,7 +223,7 @@ public static partial class Tests
         True(r.Findings.Any(f => f.Code == "trailing-payload"), "trailing-payload finding present");
     }
 
-    // RT-10: Lookup-table skips/unsupported types are noted explicitly, never silently ignored
+    // Lookup-table skips/unsupported types are noted explicitly, never silently ignored
     public static void RedTeam028_RT10_LookupTableSkipIsNoted()
     {
         var w = Tiny();
@@ -236,7 +236,7 @@ public static partial class Tests
             "skipped lookup table must be noted in details: " + string.Join(" | ", settings.Details));
     }
 
-    // RT-11: Dynamic Markdown fence prevents breakout when template contains triple backticks
+    // Dynamic Markdown fence prevents breakout when template contains triple backticks
     public static void RedTeam028_RT11_DynamicMarkdownFence()
     {
         var w = Tiny();
@@ -246,7 +246,7 @@ public static partial class Tests
         True(md.Contains("````text", StringComparison.Ordinal), "uses 4-backtick fence when template contains 3 backticks");
     }
 
-    // RT-12: OutputGuard --force refuses overwriting unrelated non-report files
+    // OutputGuard --force refuses overwriting unrelated non-report files
     public static void RedTeam028_RT12_OutputGuardRefusesUnrelatedOverwrite()
     {
         var dir = Dir("rt12-guard");
@@ -270,7 +270,7 @@ public static partial class Tests
         True(helpOut.Contains("--no-banner", StringComparison.Ordinal), "--no-banner documented in --help");
         var (pCode, pOut, _) = Cli("--pause", "--version");
         Eq(0, pCode, "--pause accepted in CliApp");
-        True(pOut.Contains("1.0.0", StringComparison.Ordinal), "version printed");
+        True(pOut.Contains("1.0.1", StringComparison.Ordinal), "version printed");
 
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var inst = Path.Combine(root, "installer", "install-context-menu.ps1");

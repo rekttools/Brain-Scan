@@ -128,7 +128,7 @@ public static class Fixtures
         return w;
     }
 
-    /// <summary>3-D MoE expert tensor with 60% zero blocks; quick mode should emit info, not a warning.</summary>
+    /// <summary>3-D MoE expert tensor with 60% zero blocks. A full read reports zero-blocks.</summary>
     public static GgufWriter MoeExpertZeros()
     {
         var w = Base("F32", 0);

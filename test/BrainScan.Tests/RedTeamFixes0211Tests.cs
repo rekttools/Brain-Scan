@@ -18,7 +18,7 @@ public static partial class Tests
         }
     }
 
-    // RT-16: concurrent status updates, timer ticks, Stop/Resume and Dispose finish without deadlock.
+    // concurrent status updates, timer ticks, Stop/Resume and Dispose finish without deadlock.
     public static void RedTeam0211_RT16_SpinnerConcurrencyNoDeadlock()
     {
         var sink = new StringWriter();
@@ -61,7 +61,7 @@ public static partial class Tests
         True(!cli.Contains("lock (stderr)", StringComparison.Ordinal) && !cli.Contains("lock (Console.Error)", StringComparison.Ordinal), "CliApp never locks stderr");
     }
 
-    // RT-17: folder --full gives each file its own temporary model and never changes the caller's options.
+    // folder --full gives each file its own temporary model and never changes the caller's options.
     public static void RedTeam0211_RT17_FolderFullUsesSeparateTempModelPerFile()
     {
         var dir = Dir("rt0211-folder");
@@ -101,7 +101,7 @@ public static partial class Tests
         True(!ReferenceEquals(clone, o2) && ReferenceEquals(clone.Process, o2.Process), "clone is a separate options object");
     }
 
-    // RT-18: cancellation reaches ollama create and the temp dir is cleaned up.
+    // cancellation reaches ollama create and the temp dir is cleaned up.
     public static void RedTeam0211_RT18_CancelDuringCreateCleansUp()
     {
         var path = SaveTiny("rt0211-cancel");
@@ -137,7 +137,7 @@ public static partial class Tests
         True(sw.Elapsed < TimeSpan.FromSeconds(15), "runner stopped the child quickly: " + sw.Elapsed);
     }
 
-    // RT-19: empty folder with --json prints [], and folder JSON stays valid when one model fails.
+    // empty folder with --json prints [], and folder JSON stays valid when one model fails.
     public static void RedTeam0211_RT19_EmptyFolderJsonIsEmptyArray()
     {
         var dir = Dir("rt0211-empty");
@@ -160,7 +160,7 @@ public static partial class Tests
         }
     }
 
-    // RT-20: a path with a newline or carriage return is rejected before the Modelfile is written.
+    // a path with a newline or carriage return is rejected before the Modelfile is written.
     public static void RedTeam0211_RT20_ControlCharsInPathRejected()
     {
         int tested = 0;

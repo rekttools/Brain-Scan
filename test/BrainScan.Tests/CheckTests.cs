@@ -721,7 +721,9 @@ public static partial class Tests
         catch (FileNotFoundException) { }
         try { OllamaModels.TryMap("bad/name", out _, out _, out _); }
         catch (Exception ex) { throw new Exception("TryMap should not throw: " + ex.Message); }
-        True(!OllamaModels.TryMap("bad/name", out _, out _, out _), "bad name");
+        True(OllamaModels.TryMap("bad/name", out var badRel, out var badApi, out _), "namespaced name");
+        Eq("bad/name:latest", badApi, "namespaced api");
+        True(badRel.Replace('\\', '/').EndsWith("manifests/registry.ollama.ai/bad/name/latest", StringComparison.Ordinal), badRel);
     }
 
     public static void Check_OllamaHostRulesDoNotConnect()
@@ -740,7 +742,7 @@ public static partial class Tests
     {
         var (ver, versionOut, _) = Cli("check", "--version");
         Eq(0, ver, "version code");
-        True(versionOut.Contains("brainscan 1.0.0", StringComparison.Ordinal), versionOut);
+        True(versionOut.Contains("brainscan 1.0.1", StringComparison.Ordinal), versionOut);
         var (help, helpOut, _) = Cli("check", "--help");
         Eq(0, help, "help");
         True(helpOut.Contains("Full model check", StringComparison.Ordinal), "help section");
@@ -788,7 +790,10 @@ public static partial class Tests
         foreach (var file in Directory.GetFiles(fixtures, "*.gguf"))
         {
             var name = Path.GetFileName(file);
-            int expect = name.StartsWith("bad-", StringComparison.Ordinal) ? 2 : name.StartsWith("warn-", StringComparison.Ordinal) ? 1 : 0;
+            // info-moe-zero-exps is a full read of a 60% zero expert tensor, so it warns.
+            int expect = name.StartsWith("bad-", StringComparison.Ordinal) ? 2
+                : name.StartsWith("warn-", StringComparison.Ordinal) || name.Equals("info-moe-zero-exps.gguf", StringComparison.Ordinal) ? 1
+                : 0;
             var (code, stdout, stderr) = Cli(file);
             Eq(expect, code, name + " " + stdout + stderr);
         }

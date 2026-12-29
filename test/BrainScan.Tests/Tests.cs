@@ -331,14 +331,15 @@ public static partial class Tests
         Has(r, "outlier", Severity.Warning);
     }
 
-    public static void MoeExpertZeros_AreInfoInQuickMode()
+    public static void MoeExpertZeros_AreAWarningWhenEveryBlockIsRead()
     {
         var r = ScanBytes("moe.gguf", Fixtures.MoeExpertZeros().Build());
-        Eq(Verdict.Good, r.Verdict, "v: " + string.Join(" | ", r.Findings));
-        Has(r, "zero-blocks-moe", Severity.Info);
-        HasNot(r, "zero-blocks");
-        var full = ScanBytes("moe-full.gguf", Fixtures.MoeExpertZeros().Build(), new ScanOptions { Mode = ScanMode.Full });
-        Has(full, "zero-blocks", Severity.Warning);
+        Eq(Verdict.Warning, r.Verdict, "v: " + string.Join(" | ", r.Findings));
+        Has(r, "zero-blocks", Severity.Warning);
+        HasNot(r, "zero-blocks-moe");
+        var t = r.Tensors.Single();
+        Eq(t.Bytes, t.BytesRead, "every expert byte is read");
+        True(!t.Sampled, "not sampled");
     }
 
     public static void Label_Q3_And_IQ3_AreSameFamily()
@@ -475,20 +476,52 @@ public static partial class Tests
         var r = ScanBytes("iqext.gguf", w.Build()); Has(r, "outlier", Severity.Bad);
     }
 
-    // ---------- quick mode ----------
-    public static void QuickMode_SamplesBigTensorsAndStillFindsNaNInWindow()
+    // ---------- full read is the default ----------
+    public static void DefaultScan_ReadsEveryTensorByteAndQuickIsRejected()
     {
         var w = Fixtures.Base();
-        int n = 1 << 20; // 4 MiB F32 > 1 MiB quick budget
-        var v = GgufWriter.Weights(n, 21); v[0] = float.NaN; // first window always includes the start
+        int n = 1 << 20;
+        var v = GgufWriter.Weights(n, 21);
+        v[n / 2] = float.NaN;
         w.Add("blk.0.big.weight", GgmlTypes.F32, new ulong[] { 1024, 1024 }, GgufWriter.F32(v));
-        var r = ScanBytes("quick.gguf", w.Build());
+        var bytes = w.Build();
+        var r = ScanBytes("full-default.gguf", bytes);
         var t = r.Tensors.Single();
-        True(t.Sampled, "sampled"); True(t.BytesRead <= (1 << 20) + 4096, "bytes read " + t.BytesRead);
-        Has(r, "nan-inf"); Has(r, "quick", Severity.Info);
-        var full = ScanBytes("quick.gguf", w.Build(), new ScanOptions { Mode = ScanMode.Full });
-        Eq((long)n * 4, full.Tensors.Single().BytesRead, "full reads all");
-        Eq(1L, full.Tensors.Single().NaNCount, "nan count");
+        Eq(ScanMode.Full, r.Mode, "mode");
+        True(!t.Sampled, "not sampled");
+        Eq((long)n * 4, t.BytesRead, "bytes read");
+        Eq(1L, t.NaNCount, "nan past the old sample window");
+        Has(r, "nan-inf", Severity.Bad);
+        HasNot(r, "quick");
+
+        var path = Write("full-default.gguf", bytes);
+        var (qCode, _, qErr) = Cli("--quick", path);
+        Eq(3, qCode, "plain --quick");
+        True(qErr.Contains("unknown option --quick", StringComparison.Ordinal), qErr);
+        var (bothCode, _, bothErr) = Cli("--quick", "--full", path);
+        Eq(3, bothCode, "--quick with --full");
+        True(bothErr.Contains("unknown option --quick", StringComparison.Ordinal), bothErr);
+        var (checkCode, _, checkErr) = Cli("check", "--quick", path, "--no-ledger");
+        Eq(3, checkCode, "check --quick");
+        True(checkErr.Contains("unknown option --quick", StringComparison.Ordinal), checkErr);
+        var (checkBoth, _, checkBothErr) = Cli("check", path, "--quick", "--full", "--no-ledger");
+        Eq(3, checkBoth, "check --quick and --full");
+        True(checkBothErr.Contains("unknown option --quick", StringComparison.Ordinal), checkBothErr);
+
+        var (_, json, _) = Cli("--json", "--tensors", path);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var model = doc.RootElement.GetProperty("models")[0];
+        Eq("full", model.GetProperty("mode").GetString(), "plain scan json mode");
+        True(model.GetProperty("tensors")[0].GetProperty("sampled").GetBoolean() == false, "json sampled");
+        Eq((long)n * 4, model.GetProperty("tensors")[0].GetProperty("bytes_read").GetInt64(), "json bytes");
+
+        var opt = Opt();
+        var report = RunCheck(path, opt);
+        Eq(ScanMode.Full, report.Health.Mode, "check mode");
+        True(!opt.Online && !opt.LoadTest && opt.PromptTests == "", "default check stays offline");
+        Eq(new FileInfo(path).Length, report.Health.BytesHashed, "check hashes every byte");
+        Eq((long)n * 4, report.Health.Tensors.Single().BytesRead, "check reads the tensor");
+        True(!report.Health.Tensors.Single().Sampled, "check is not sampled");
     }
 
     // ---------- split sets ----------

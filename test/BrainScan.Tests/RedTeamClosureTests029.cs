@@ -18,7 +18,7 @@ public static partial class Tests
         return One(RunCheck(SaveTiny(dir, writer: w), Opt()), "template");
     }
 
-    // RT-01: raw labels, progress, error and -q lines are sanitized
+    // raw labels, progress, error and -q lines are sanitized
     public static void RedTeam029_RT01_RawLabelsAndConsoleLinesSanitized()
     {
         var r = ScanBytes(new string('a', 70) + "\u202Eevil.gguf", Fixtures.Good().Build());
@@ -41,7 +41,7 @@ public static partial class Tests
         True(!errMissing.Contains('\u202E'), "missing-file error sanitized: " + errMissing);
     }
 
-    // RT-02: left-hand concatenation before 'in' is never treated as a routine delimiter
+    // left-hand concatenation before 'in' is never treated as a routine delimiter
     public static void RedTeam029_RT02_LeftConcatenationBeforeInFlagged()
     {
         foreach (var bad in new[]
@@ -71,7 +71,7 @@ public static partial class Tests
         }
     }
 
-    // RT-03: reversed equality, !=, not in, and aliases from loop variables / message aliases
+    // reversed equality, !=, not in, and aliases from loop variables / message aliases
     public static void RedTeam029_RT03_ReversedComparisonsAndLoopAliasesFlagged()
     {
         foreach (var bad in new[]
@@ -104,7 +104,7 @@ public static partial class Tests
         }
     }
 
-    // RT-06: the ledger stores no full local paths, keeps file names and Ollama model names, and still recognises files
+    // the ledger stores no full local paths, keeps file names and Ollama model names, and still recognises files
     public static void RedTeam029_RT06_LedgerStoresNoFullPaths()
     {
         var dir = Dir("rt029-ledger-model");
@@ -137,7 +137,7 @@ public static partial class Tests
         True(!after.Contains(dir.Replace("\\", "\\\\"), StringComparison.OrdinalIgnoreCase), "older ledger rewritten without folder path: " + after);
     }
 
-    // RT-12: with --force a 0-byte empty file is not treated as a Brain Scan report
+    // with --force a 0-byte empty file is not treated as a Brain Scan report
     public static void RedTeam029_RT12_ForceRefusesEmptyFile()
     {
         var dir = Dir("rt029-guard");
@@ -151,7 +151,7 @@ public static partial class Tests
         Eq((string?)null, OutputGuard.Check(legit, new[] { Path.Combine(modelDir, "m.gguf") }, force: true), "real report still replaceable");
     }
 
-    // RT-13 / RT-14: context-menu commands keep quotes intact for drive roots and use the full conhost.exe path
+    // context-menu commands keep quotes intact for drive roots and use the full conhost.exe path
     public static void RedTeam029_RT13_RT14_ContextMenuCommands()
     {
         var inst = Path.Combine(RepoRoot029(), "installer", "install-context-menu.ps1");
@@ -187,7 +187,7 @@ public static partial class Tests
         return list;
     }
 
-    // RT-15: --pause never writes into redirected stdout, and Program.cs ends with a newline
+    // --pause never writes into redirected stdout, and Program.cs ends with a newline
     public static void RedTeam029_RT15_PauseGuardedAndTrailingNewline()
     {
         var prog = Path.Combine(RepoRoot029(), "source", "BrainScan.Cli", "Program.cs");
