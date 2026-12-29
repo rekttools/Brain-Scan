@@ -115,7 +115,7 @@ internal static class CheckCommand
                 if (!folder) stdout.WriteLine(CheckReportWriter.Json(report!, CliApp.ToolVersion));
                 else stdout.WriteLine(folderJson);
             }
-            else foreach (var r in reports) stdout.Write(CheckReportWriter.Text(r, parsed.Details, parsed.ShowTemplate));
+            else foreach (var r in reports) stdout.Write(ConsoleLayout.ForWriter(stdout, CheckReportWriter.Text(r, parsed.Details, parsed.ShowTemplate)));
 
             if (parsed.Report is not null)
             {

@@ -202,17 +202,19 @@ public static class OllamaModels
                 if (media == ModelType)
                     HandleModel(root, parsed.ApiName, layer, models);
                 else if (media == ProjectorType)
-                    projector = HandleProjector(root, parsed.ApiName, layer, projector);
+                    projector = HandleProjector(root, parsed.ApiName, layer, position, projector, notes);
                 else if (media == TemplateType)
-                    HandleText(root, parsed.ApiName, layer, templates);
+                    HandleText(root, parsed.ApiName, layer, position, "template", templates, notes);
                 else if (media == SystemType)
-                    HandleText(root, parsed.ApiName, layer, systems);
-                else if (media == ParamsType || media == LicenseType)
-                { /* Known metadata. Left unread, as before. */ }
+                    HandleText(root, parsed.ApiName, layer, position, "system", systems, notes);
+                else if (media == ParamsType)
+                    NoteIfBlobUnusable(root, parsed.ApiName, layer, position, "params", notes, out _);
+                else if (media == LicenseType)
+                    NoteIfBlobUnusable(root, parsed.ApiName, layer, position, "license", notes, out _);
                 else if (media == PromptType)
-                    HandlePrompt(root, parsed.ApiName, layer, position, templates, extras, notes);
+                    HandlePrompt(root, parsed.ApiName, layer, position, "prompt", templates, extras, notes);
                 else if (media == MessagesType)
-                    HandlePrompt(root, parsed.ApiName, layer, position, systems, extras, notes);
+                    HandlePrompt(root, parsed.ApiName, layer, position, "messages", systems, extras, notes);
                 else if (media == LegacyManifestType)
                     HandleLegacyManifest(root, parsed.ApiName, layer, position, layers, notes);
                 else
@@ -693,24 +695,28 @@ public static class OllamaModels
         models.Add(new ModelLayer { Path = blob, From = from, Size = size });
     }
 
-    private static string? HandleProjector(string root, string api, JsonElement layer, string? current)
+    private static string? HandleProjector(string root, string api, JsonElement layer, int position, string? current, List<string> notes)
     {
-        if (!TryBlobPath(root, layer, out var blob)) return current;
-        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing) return current;
+        if (!NoteIfBlobUnusable(root, api, layer, position, "projector", notes, out var blob)) return current;
         if (File.Exists(blob)) return blob;
+        notes.Add(LayerNote(position, "projector, " + DigestLabel(layer), "blob is missing and was not scanned"));
         return current;
     }
 
-    private static void HandleText(string root, string api, JsonElement layer, List<string> texts)
+    private static void HandleText(string root, string api, JsonElement layer, int position, string type, List<string> texts, List<string> notes)
     {
-        if (!TryBlobPath(root, layer, out var blob)) return;
-        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing) return;
+        if (!NoteIfBlobUnusable(root, api, layer, position, type, notes, out var blob)) return;
+        if (!File.Exists(blob))
+        {
+            notes.Add(LayerNote(position, type + ", " + DigestLabel(layer), "blob is missing and was not scanned"));
+            return;
+        }
         AddDistinct(texts, ReadLayer(blob));
     }
 
-    private static void HandlePrompt(string root, string api, JsonElement layer, int position, List<string> templates, List<ExtraLayer> extras, List<string> notes)
+    private static void HandlePrompt(string root, string api, JsonElement layer, int position, string type, List<string> templates, List<ExtraLayer> extras, List<string> notes)
     {
-        if (!TryUseBlob(root, api, layer, position, notes, out var blob)) return;
+        if (!NoteIfBlobUnusable(root, api, layer, position, type, notes, out var blob)) return;
         if (HealthScanner.LooksLikeGguf(blob))
         {
             extras.Add(new ExtraLayer { Path = blob, Position = position, Label = DigestLabel(layer) });
@@ -721,23 +727,43 @@ public static class OllamaModels
             AddDistinct(templates, text);
             return;
         }
-        notes.Add(LayerNote(position, DigestLabel(layer), "could not be read as text and was not scanned"));
+        notes.Add(LayerNote(position, type + ", " + DigestLabel(layer), "could not be read as text and was not scanned"));
     }
 
     private static void HandleLegacyManifest(string root, string api, JsonElement layer, int position, JsonElement outerLayers, List<string> notes)
     {
+        const string type = "legacy compatibility";
         if (!TryBlobPath(root, layer, out var blob))
         {
-            notes.Add(LayerNote(position, DigestLabel(layer), "is a legacy manifest with no usable digest and was not scanned"));
+            notes.Add(LayerNote(position, type + ", " + DigestLabel(layer), "is a legacy manifest with no usable digest and was not scanned"));
             return;
         }
         if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing)
         {
-            notes.Add(LayerNote(position, DigestLabel(layer), "is a legacy manifest whose blob is missing and was not scanned"));
+            notes.Add(LayerNote(position, type + ", " + DigestLabel(layer), "is a legacy manifest whose blob is missing and was not scanned"));
             return;
         }
         if (!LegacyManifestMatches(blob, outerLayers))
-            notes.Add(LayerNote(position, DigestLabel(layer), "is a legacy manifest that does not match this model and was not scanned"));
+            notes.Add(LayerNote(position, type + ", " + DigestLabel(layer), "is a legacy manifest that does not match this model and was not scanned"));
+    }
+
+    /// <summary>
+    /// Records a warning when a known layer has no usable digest or its blob is not in the store.
+    /// A directory link still throws. Returns true when the blob path is safe to open.
+    /// </summary>
+    private static bool NoteIfBlobUnusable(string root, string api, JsonElement layer, int position, string type, List<string> notes, out string blob)
+    {
+        if (!TryBlobPath(root, layer, out blob))
+        {
+            notes.Add(LayerNote(position, type + ", " + DigestLabel(layer), "has no usable digest and was not scanned"));
+            return false;
+        }
+        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing)
+        {
+            notes.Add(LayerNote(position, type + ", " + DigestLabel(layer), "blob is missing and was not scanned"));
+            return false;
+        }
+        return true;
     }
 
     private static void ConsiderGeneric(string root, string api, JsonElement layer, int position, bool missingType, List<ExtraLayer> extras, List<string> notes)
@@ -759,21 +785,6 @@ public static class OllamaModels
             return;
         }
         extras.Add(new ExtraLayer { Path = blob, Position = position, Label = DigestLabel(layer) });
-    }
-
-    private static bool TryUseBlob(string root, string api, JsonElement layer, int position, List<string> notes, out string blob)
-    {
-        if (!TryBlobPath(root, layer, out blob))
-        {
-            notes.Add(LayerNote(position, DigestLabel(layer), "has no usable digest and was not scanned"));
-            return false;
-        }
-        if (RequireStorePath(root, blob, api, manifestFile: false) == StorePath.Missing)
-        {
-            notes.Add(LayerNote(position, DigestLabel(layer), "blob is missing and was not scanned"));
-            return false;
-        }
-        return true;
     }
 
     private static bool LegacyManifestMatches(string path, JsonElement outerLayers)
@@ -863,18 +874,29 @@ public static class OllamaModels
         {
             sb.Append(" Additional ");
             sb.Append(scanned.Count == 1 ? "layer scanned: " : "layers scanned: ");
-            sb.Append(string.Join("; ", scanned)).Append('.');
+            AppendSentences(sb, scanned);
         }
         if (unscanned.Count > 0)
         {
             sb.Append(' ');
             sb.Append(unscanned.Count.ToString(CultureInfo.InvariantCulture));
             sb.Append(unscanned.Count == 1 ? " additional layer was not scanned: " : " additional layers were not scanned: ");
-            sb.Append(string.Join("; ", unscanned)).Append('.');
+            AppendSentences(sb, unscanned);
         }
         health.Info["part_files"] = names;
         health.Info["hashed"] = hashed;
         health.Info["parts"] = files.ToString(CultureInfo.InvariantCulture);
         health.Add(Severity.Info, "split-summary", sb.ToString());
+    }
+
+    /// <summary>Joins notes that already end with a period, without adding a second one.</summary>
+    private static void AppendSentences(StringBuilder sb, IReadOnlyList<string> parts)
+    {
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (i > 0) sb.Append("; ");
+            sb.Append(parts[i].TrimEnd());
+        }
+        if (sb.Length == 0 || sb[sb.Length - 1] != '.') sb.Append('.');
     }
 }

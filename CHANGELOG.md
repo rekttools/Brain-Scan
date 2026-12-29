@@ -12,3 +12,7 @@
 - A single GGUF and a model split across parts are both read in full. `check` stays offline unless you pass `--online`, `--load-test`, `--prompt-tests`, or `--full`. `check --full` still goes online, loads the model, and runs the prompt tests.
 - The right-click menu still runs `brainscan check --full`. Its icon is `Brain-Scan.ico` beside `brainscan.exe`. `-DryRun` prints the planned registry values and does not write them.
 - Installer scripts find an already installed WiX tool from `-WixPath`, then from `PATH`, then from the current user's dotnet tools. They no longer use a fixed tool path.
+- A coverage note for a layer that was not scanned ends with one period in text, Markdown, and JSON.
+- On an interactive console, result and detail lines wrap at word boundaries to the console width, and the hashed byte count is on its own indented line. ANSI color codes are not counted in that width. Redirected output, JSON, and saved reports stay unwrapped.
+- Tensor checks finish for every part before hashing starts. Each of those passes ends on a 100% line, including redirected output, for a single file and for a model split across parts. Redirected progress stays throttled, and sizes stay in decimal units.
+- A manifest layer whose blob is missing, or whose digest cannot be used, is a warning. The warning names the layer's position, type, and digest. A missing model layer is still an error. The warning is included in the coverage line.

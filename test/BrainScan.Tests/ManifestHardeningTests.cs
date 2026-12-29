@@ -165,7 +165,7 @@ public static partial class Tests
         var boundary = new StringBuilder();
         boundary.Append("{\"layers\":[").Append(layer);
         for (int i = 1; i < OllamaModels.MaxLayers; i++)
-            boundary.Append(',').Append(V2Layer(new string('d', 64), media: OllamaModels.LicenseType));
+            boundary.Append(',').Append(V2Layer(hex, media: OllamaModels.LicenseType));
         boundary.Append("]}");
         V2Manifest(root, Path.Combine("manifests-v2", "ollama.com", "library", "boundary", "latest"), boundary.ToString());
         var boundaryReport = RunCheck("", V2Opt(root, "boundary"));

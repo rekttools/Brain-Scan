@@ -117,16 +117,32 @@ public static class HealthScanner
         try
         {
             if (thorough)
-            {
                 options.HashFiles = true;
+            // One meter for the whole model so tensor progress cannot mix with hashing.
+            if (thorough || progress is not null)
                 options.Meter = new CoverageMeter(filesTotal);
-            }
             options.ReadEntire = true;
             for (int i = 0; i < planned.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 var g = ScanFile(planned[i].Path, planned[i].From, report, options, progress, ct);
                 headers.Add((planned[i].Path, planned[i].From, g));
+            }
+            // Headers are not tensor data, so the running total stops short of the file size.
+            // Close the tensor phase at 100% before any hashing line is printed.
+            if (progress is not null && filesTotal > 0)
+                ReportPhaseComplete(progress, "tensors", filesTotal);
+            if (options.HashFiles || options.ExpectedSha256 is not null)
+            {
+                int fileCount = report.Files.Count;
+                for (int i = 0; i < fileCount; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var fr = report.Files[i];
+                    HashWholeFile(fr.Path, fr, report, options, progress, ct);
+                }
+                if (progress is not null && filesTotal > 0)
+                    ReportPhaseComplete(progress, "hash", filesTotal);
             }
         }
         finally
@@ -186,7 +202,6 @@ public static class HealthScanner
             var nonGguf = ex.Message.StartsWith("Not a GGUF file", StringComparison.Ordinal) ? BinarySafety.InspectNonGgufFile(path) : null;
             if (nonGguf is not null) report.Add(Severity.Bad, nonGguf.Value.Code, nonGguf.Value.Message, file: name);
             else report.Add(Severity.Bad, ex.Truncated ? "truncated-header" : "header", ex.Message, file: name);
-            if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, progress, ct);
             return null;
         }
         fr.HeaderOk = true;
@@ -311,9 +326,14 @@ public static class HealthScanner
         }
         // Overlapping tensors (a damaged header) read the same bytes twice; count each file byte once.
         report.BytesRead += ranges.UnionLength();
-
-        if (o.HashFiles || o.ExpectedSha256 is not null) HashWholeFile(path, fr, report, o, progress, ct);
         return g;
+    }
+
+    /// <summary>Marks a finished phase at 100% of the real size of every part.</summary>
+    private static void ReportPhaseComplete(IProgress<ScanProgress> progress, string stage, long filesTotal)
+    {
+        long total = filesTotal < 0 ? 0 : filesTotal;
+        progress.Report(new ScanProgress("", 0, 0, total, stage, total, total, total));
     }
 
     private static void HashWholeFile(string path, FileReport fr, ModelReport report, ScanOptions o, IProgress<ScanProgress>? progress, CancellationToken ct)

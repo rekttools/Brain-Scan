@@ -236,6 +236,9 @@ What Brain Scan can't check:
         bool hadError = false;
         bool live = !a.Quiet && !a.Json && !Console.IsErrorRedirected && ReferenceEquals(stderr, Console.Error);
         spinner = new LiveSpinner(stderr, live);
+        CheckCommand.LineProgress? redirectedProgress = null;
+        if (!live && !a.Quiet && !a.Json)
+            redirectedProgress = new CheckCommand.LineProgress(stderr, live: false);
         var ollamaNames = new OllamaNameIndex();
         a.Scan.NameIndex = ollamaNames;
         for (int i = 0; i < files.Count; i++)
@@ -248,11 +251,19 @@ What Brain Scan can't check:
             if (live) spinner!.Status(scanHead);
             else if (!a.Quiet && !a.Json) stderr.WriteLine(scanHead);
             var shortLabel = blobNames is null ? null : OllamaNameIndex.ShortLabel(f, blobNames);
-            IProgress<ScanProgress>? prog = live ? new SyncProgress(p => spinner!.Status(p.OverallTotal > 0
-                ? Fmt.PhaseLine(p.Stage, p.OverallDone, p.OverallTotal) + $" ({i + 1}/{files.Count})"
-                : p.Stage == "hash"
-                ? $"Hashing {TextSanitizer.Clean(shortLabel ?? p.File)}... {Fmt.ProgressBytes(p.BytesRead, p.BytesTotal)} ({i + 1}/{files.Count})"
-                : $"Scanning {TextSanitizer.Clean(shortLabel ?? p.File)} ({p.TensorsDone}/{p.TensorsTotal}) ({i + 1}/{files.Count})")) : null;
+            IProgress<ScanProgress>? prog = null;
+            if (live)
+                prog = new SyncProgress(p => spinner!.Status(p.OverallTotal > 0
+                    ? Fmt.PhaseLine(p.Stage, p.OverallDone, p.OverallTotal) + $" ({i + 1}/{files.Count})"
+                    : p.Stage == "hash"
+                    ? $"Hashing {TextSanitizer.Clean(shortLabel ?? p.File)}... {Fmt.ProgressBytes(p.BytesRead, p.BytesTotal)} ({i + 1}/{files.Count})"
+                    : $"Scanning {TextSanitizer.Clean(shortLabel ?? p.File)} ({p.TensorsDone}/{p.TensorsTotal}) ({i + 1}/{files.Count})"));
+            else if (redirectedProgress is not null)
+                prog = new SyncProgress(p =>
+                {
+                    if (p.OverallTotal > 0)
+                        redirectedProgress.Report(Fmt.PhaseLine(p.Stage, p.OverallDone, p.OverallTotal));
+                });
             try
             {
                 var r = HealthScanner.Scan(f, a.Scan, prog, ct);
@@ -279,7 +290,7 @@ What Brain Scan can't check:
         spinner?.Stop();
         if (a.Json) stdout.WriteLine(ReportWriter.Json(reports, ToolVersion, a.Tensors));
         else if (a.Quiet) foreach (var r in reports) stdout.WriteLine($"{ReportWriter.VerdictWord(r.Verdict),-7} {TextSanitizer.Clean(r.FullLabel)}");
-        else stdout.Write(ReportWriter.Text(reports, a.Details));
+        else stdout.Write(ConsoleLayout.ForWriter(stdout, ReportWriter.Text(reports, a.Details)));
 
         try
         {
@@ -313,7 +324,13 @@ What Brain Scan can't check:
         public void Report(ScanProgress p)
         {
             long now = Environment.TickCount64;
-            lock (_lock) { if (now - _last < 200 && p.TensorsDone < p.TensorsTotal) return; _last = now; _a(p); }
+            bool complete = p.OverallTotal > 0 && p.OverallDone >= p.OverallTotal;
+            lock (_lock)
+            {
+                if (!complete && now - _last < 200 && p.TensorsDone < p.TensorsTotal) return;
+                _last = now;
+                _a(p);
+            }
         }
     }
 

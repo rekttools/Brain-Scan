@@ -139,7 +139,7 @@ public sealed class ScanOptions
     public IReadOnlyList<ScanPart>? Parts { get; set; }
     /// <summary>Set only while a multi-part scan is running. Not the user's --full switch.</summary>
     internal bool ReadEntire { get; set; }
-    /// <summary>Set only while a multi-part scan is running.</summary>
+    /// <summary>Set only while a scan is running. Cleared before the scan returns.</summary>
     internal CoverageMeter? Meter { get; set; }
 }
 
