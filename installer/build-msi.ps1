@@ -53,6 +53,10 @@ $wixArgs = @(
     "-out", $OutMsi,
     $wxs
 )
+$wixVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($WixPath).ProductVersion
+if ($wixVersion -match '^(\d+)\.' -and [int]$Matches[1] -ge 7) {
+    $wixArgs += @('--acceptEula', 'wix7')
+}
 & $WixPath @wixArgs
 if ($LASTEXITCODE -ne 0) { throw "wix build failed with exit $LASTEXITCODE" }
 if (-not (Test-Path -LiteralPath $OutMsi)) { throw "MSI was not written to $OutMsi" }

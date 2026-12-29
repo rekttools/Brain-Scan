@@ -30,9 +30,9 @@ brainscan check C:\Models\Qwen3-8B-Q4_K_M.gguf
 brainscan check --ollama qwen3.5:2b-q8_0
 ```
 
-Every scan and every `check` reads and checks every byte of every tensor, for one file and for a model split across parts. That stays on this machine and does not load the model. You do not pass a flag to get that read. `check` also hashes every byte of the file. A plain scan hashes a split model, and hashes a single file when you pass `--sha256`.
+Every scan and every `check` reads and checks every byte of every tensor, for one file and for a model split across parts. The read stays on this machine and does not load the model. `check` hashes every byte of the file. A plain scan hashes a split model, and hashes a single file when you pass `--sha256`.
 
-`brainscan check --full` is a different switch. It goes online to check sources, loads the model, and runs the prompt tests. It turns on `--online`, `--load-test`, and `--prompt-tests`. The file is already read in full without it. `--quick` is not an option.
+`brainscan check --full` goes online to check sources, loads the model, and runs the prompt tests. It turns on `--online`, `--load-test`, and `--prompt-tests`. The `--quick` option has been removed. Every scan and every check reads the whole file.
 
 On a 15.4 GB part of a 42.4 GB 35B model, Brain Scan 1.0.0 took 8 seconds for a sampled scan and 84 seconds to read every byte. The whole model is expected to take about 4 minutes, about 5.5 seconds per gigabyte.
 
@@ -299,7 +299,7 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 | `--report FILE` | Also save a report. `.json` gives JSON, anything else gives Markdown. |
 | `--force` | Allow `--report` to replace an existing file. |
 | `--full` | Goes online to check sources, loads the model, and runs the prompt tests. Turns on `--online`, `--load-test` and `--prompt-tests` together. The file is already read in full without `--full`. For a standalone GGUF file that is not in Ollama, Brain Scan creates a temporary Ollama model (`brainscan-tmp-XXXXXXXX`) for the prompt tests and the load test, then unloads and removes it, also on Ctrl-C. If another model is already loaded in Ollama, the temporary model is not created and those checks say so. |
-| `--threads N`, `--expect-sha256 HEX` | Same as the health scan. `check` always hashes the whole file and reads every tensor. `--quick` is not an option. |
+| `--threads N`, `--expect-sha256 HEX` | Same as the health scan. `check` always hashes the whole file and reads every tensor. |
 
 **Exit codes.** 0 the overall result is GOOD, 1 WARNING, 2 BAD, 3 error (bad arguments, file not found, unreadable file, cancelled). A check that was not run does not change the code. The overall result is the worst of the file-health verdict and the nine checks.
 
@@ -390,9 +390,8 @@ normal value of 0.3 can look like 150,000x; the absolute floor keeps those from 
 **Full read.** Every scan reads every header, runs every structural check, and reads every byte of
 every tensor. A median of absolute values is still used for the outlier test, and that sample is only
 for the threshold. The bytes themselves are all read. Types this tool cannot decode are reported as
-not checked. `brainscan check --full` does not change that read. It goes online to check sources, loads
-the model, and runs the prompt tests. A split model is hashed on a normal scan. `check` hashes every
-file, including a single GGUF. Neither of those turns on `check --full`.
+not checked. `brainscan check --full` goes online to check sources, loads the model, and runs the
+prompt tests. A split model is hashed on a normal scan. `check` hashes every file, including a single GGUF.
 
 ## Supported tensor types
 
@@ -410,7 +409,7 @@ GGUF format's Python reference implementation.
 
 - Thresholds are heuristics. They are set to avoid false alarms on normal models, but an unusual model
   can still trip a WARNING. Use `--details` and `--compare` with another copy before deleting anything.
-- Every scan reads every tensor byte. A sampled tensor scan is not available. `--quick` is rejected.
+- Every scan reads every tensor byte. A sampled tensor scan is not available.
 - IQ1_M, MXFP4 and the IQ2/IQ3 families are not fully decoded yet (see the table above).
 - GGUF version 1 and big-endian files are reported as not checkable.
 - The health scan checks that the file is intact. It does not judge how good the model's answers are. `brainscan check --prompt-tests` can optionally ask a local Ollama to answer a few prompts.

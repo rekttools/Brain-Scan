@@ -48,7 +48,7 @@ if (-not [string]::IsNullOrWhiteSpace($ExePath)) {
         throw "The executable path contains a character that cannot be registered safely (a quote, a percent sign, or a line break)."
     }
     if (Test-RetiredPath $ExePath) {
-        throw "Refusing an executable path under the retired projects folder."
+        throw "This executable path cannot be registered."
     }
 }
 
@@ -73,7 +73,7 @@ if (Test-UnsafeCommandPath $ExePath) {
     throw "The executable path contains a character that cannot be registered safely (a quote, a percent sign, or a line break)."
 }
 if (Test-RetiredPath $ExePath) {
-    throw "Refusing an executable path under the retired projects folder."
+    throw "This executable path cannot be registered."
 }
 
 $iconDest = Join-Path (Split-Path -Parent $ExePath) "Brain-Scan.ico"
