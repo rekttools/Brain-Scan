@@ -30,10 +30,11 @@ brainscan check C:\Models\Qwen3-8B-Q4_K_M.gguf
 brainscan check --ollama qwen3.5:2b-q8_0
 ```
 
-`--full` means two different things:
+Every scan and every `check` reads and checks every byte of every tensor, for one file and for a model split across parts. That stays on this machine and does not load the model. You do not pass a flag to get that read. `check` also hashes every byte of the file. A plain scan hashes a split model, and hashes a single file when you pass `--sha256`.
 
-- A plain scan (`brainscan --full C:\Models\Qwen3-8B-Q4_K_M.gguf`) reads and checks every byte of the file to verify integrity.
-- `brainscan check --full` goes online to check sources, loads the model, and runs the prompt tests (and reads every byte).
+`brainscan check --full` is a different switch. It goes online to check sources, loads the model, and runs the prompt tests. It turns on `--online`, `--load-test`, and `--prompt-tests`. The file is already read in full without it. `--quick` is not an option.
+
+On a 15.4 GB part of a 42.4 GB 35B model, Brain Scan 1.0.0 took 8 seconds for a sampled scan and 84 seconds to read every byte. The whole model is expected to take about 4 minutes, about 5.5 seconds per gigabyte.
 
 `brainscan --help` lists every option. `brainscan check --help` lists only the check options.
 
@@ -41,10 +42,10 @@ brainscan check --ollama qwen3.5:2b-q8_0
 $ brainscan models/
 Verdict        Size  Tensors       Read     Time  Model
 --------------------------------------------------------------------------
-GOOD         4.6 GB      291     291 MB     1.9s  Qwen3-8B-Q4_K_M.gguf
-BAD          4.6 GB      291     288 MB     1.8s  Qwen3-8B-Q4_K_M-copy.gguf
+GOOD         4.6 GB      291      4.6 GB      25s  Qwen3-8B-Q4_K_M.gguf
+BAD          4.6 GB      291      4.3 GB      24s  Qwen3-8B-Q4_K_M-copy.gguf
 
-== Qwen3-8B-Q4_K_M-copy.gguf: BAD (quick scan)
+== Qwen3-8B-Q4_K_M-copy.gguf: BAD (full scan)
    [BAD ] Qwen3-8B-Q4_K_M-copy.gguf: The file is cut short: 12 tensor(s) (first: blk.33.ffn_down.weight)
           run past the end of the file, at least 310 MB is missing. Re-download it.
 ```
@@ -124,8 +125,7 @@ brainscan [options] <file-or-folder> [more files or folders]
 
 | Option | What it does |
 |---|---|
-| `--quick` | Default. Every structural check plus sampled windows of every tensor (about 1 MB per tensor). |
-| `--full` | Read and check every byte of the file to verify integrity. |
+| `--full` | Accepted on a plain scan. Every scan already reads every byte. This does not go online and does not load a model. |
 | `-r`, `--recursive` | Also scan sub-folders. Folders are **not** recursive by default. |
 | `--no-split` | Scan one part of a split model on its own instead of the whole set. |
 | `--warn-ratio N` | Outlier ratio that raises a Warning (default 5000). |
@@ -146,11 +146,10 @@ brainscan [options] <file-or-folder> [more files or folders]
 ### Examples
 
 ```sh
-brainscan model.gguf                        # quick check of one file
-brainscan --full model.gguf                 # read every byte
+brainscan model.gguf                        # read and check every tensor byte
 brainscan ~/models                          # every GGUF in a folder (not sub-folders)
 brainscan -r ~/models -q                    # whole tree, one line each
-brainscan model-00001-of-00003.gguf         # checks all three parts as one model
+brainscan model-00001-of-00003.gguf         # all three parts, hashed and checked in full
 brainscan --sha256 ~/.ollama/models/blobs   # Ollama blobs: verify content hash against the blob name
 brainscan -r ~/.ollama/models               # the whole Ollama folder, with model names (see below)
 brainscan --manifest ~/manifests/m.json model.gguf      # record a known-good state
@@ -165,7 +164,10 @@ Progress and status lines go to stderr; results go to stdout, so `--json` output
 
 Ollama stores model files as `sha256-<hash>` blobs, which says nothing about which model they belong to. When Brain Scan
 scans one of those blobs, whether you point it at a single blob, the `blobs` folder, or the models folder with `-r`, it
-reads the manifests in the `manifests` folder next to `blobs` and shows the model names instead:
+reads manifests next to `blobs` and shows the model names instead. Current Ollama installs keep those manifests under
+`manifests-v2/ollama.com`. Older installs use `manifests/registry.ollama.ai`. Brain Scan reads both and prefers the current
+layout when a model is in both. A current manifest entry may be a normal file or a link to the manifest; both are read.
+Directory links are not followed.
 
 ```text
 Verdict      Size  Tensors      Read     Time  Model
@@ -175,7 +177,7 @@ GOOD       1.1 GB      311    311 MB     0.9s  hf.co/user/repo:Q4_K_M
 WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any manifest)
 ```
 
-- Models from the default registry and `library` namespace show the short name, `qwen3.5:9b-q8_0`. Anything else shows its full path.
+- Models from the default registry and `library` namespace show the short name, `qwen3.5:9b-q8_0`. Anything else shows its full path. The same model in both layouts is listed once, and a library model keeps the short name.
 - A blob used by several tags lists them all, separated by commas. A projector (image add-on) blob shows the model it belongs to.
 - A blob that no manifest lists shows `(not in any manifest)`.
 - The names appear everywhere Brain Scan names a model: the progress lines, the per-model header (with the blob file name beside them), the summary table, `--quiet` lines, findings and hash lines, `--compare` / `--verify` / `--manifest` / `--expect-sha256` output, error messages, and saved reports. `brainscan check` (by blob path or `--ollama NAME:TAG`) shows them in its header, the add-on and source sections, `--json` and `--report`. The ledger file keeps the names too (`model_names`).
@@ -184,19 +186,23 @@ WARNING    4.2 GB      291    291 MB     1.8s  sha256-9f2c61d0a8b4 (not in any m
 
 ### Windows Explorer right-click menu (optional, per-user)
 
-The release package includes `context-menu\install-context-menu.ps1` and `context-menu\uninstall-context-menu.ps1` (no admin rights needed; writes only to `HKCU:\Software\Classes`). Installing adds **Scan with Brain Scan** to `.gguf` files and **Scan folder with Brain Scan** to folders and folder backgrounds, launching `brainscan.exe` directly in a console window with `--pause` so it waits for Enter before closing. Each menu entry runs `brainscan check ... --full --pause`, so a right-click runs the full check: all nine checks, including the online base-model comparison, the hidden-behavior and quality prompt tests, add-on files and the load test. Folders are checked model by model.
+The release package includes `context-menu\install-context-menu.ps1` and `context-menu\uninstall-context-menu.ps1` (no admin rights needed; writes only to `HKCU:\Software\Classes`). Installing adds **Scan with Brain Scan** to `.gguf` files and **Scan folder with Brain Scan** to folders and folder backgrounds, launching `brainscan.exe` directly in a console window with `--pause` so it waits for Enter before closing. Each menu entry runs `brainscan check ... --full --pause`. That is a full check: every tensor byte, then all nine checks, including the online base-model comparison, the hidden-behavior and quality prompt tests, add-on files and the load test. The file read itself does not need `--full`; the menu passes `--full` so the right-click also runs those online, load, and prompt checks. Folders are checked model by model.
+
+The menu icon is `Brain-Scan.ico` in the same folder as `brainscan.exe`. The Windows zip and the MSI both place that file there. If it is missing, the install script copies it from the package into that folder. It does not replace a different file that is already there, and it does not point the menu at an icon in another folder. Add `-DryRun` to print the planned registry values without copying a file or writing the registry.
 
 To install, open PowerShell in the `context-menu` folder of the release package and run:
 
     powershell -ExecutionPolicy Bypass -File .\install-context-menu.ps1
+    powershell -ExecutionPolicy Bypass -File .\install-context-menu.ps1 -DryRun
 
-If `brainscan.exe` is not in the `win-x64` folder next to `context-menu`, pass its full path:
+If `brainscan.exe` is not in the folder next to `context-menu`, or in `win-x64` beside it, pass its full path:
 
     powershell -ExecutionPolicy Bypass -File .\install-context-menu.ps1 -ExePath "C:\Tools\BrainScan\brainscan.exe"
 
 To remove the menu entries, run:
 
     powershell -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1
+    powershell -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1 -DryRun
 
 ### Startup banner
 
@@ -224,7 +230,7 @@ The banner lives in its own small library, `source/RektTools.Banner` (MIT), so o
       "name": "model.gguf",
       "model_names": [],
       "verdict": "BAD",
-      "mode": "quick",
+      "mode": "full",
       "size_bytes": 211712,
       "bytes_read": 210944,
       "tensor_count": 9,
@@ -292,8 +298,8 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 | `--json` | JSON on stdout. Details, data, and template text are always included. |
 | `--report FILE` | Also save a report. `.json` gives JSON, anything else gives Markdown. |
 | `--force` | Allow `--report` to replace an existing file. |
-| `--full` | Goes online to check sources, loads the model, and runs the prompt tests (and reads every byte). Turns on `--online`, `--load-test` and `--prompt-tests` together. For a standalone GGUF file that is not in Ollama, Brain Scan creates a temporary Ollama model (`brainscan-tmp-XXXXXXXX`) for the prompt tests and the load test, then unloads and removes it, also on Ctrl-C. If another model is already loaded in Ollama, the temporary model is not created and those checks say so. |
-| `--quick`, `--threads N`, `--expect-sha256 HEX` | Same as the health scan. `check` always hashes the whole file. |
+| `--full` | Goes online to check sources, loads the model, and runs the prompt tests. Turns on `--online`, `--load-test` and `--prompt-tests` together. The file is already read in full without `--full`. For a standalone GGUF file that is not in Ollama, Brain Scan creates a temporary Ollama model (`brainscan-tmp-XXXXXXXX`) for the prompt tests and the load test, then unloads and removes it, also on Ctrl-C. If another model is already loaded in Ollama, the temporary model is not created and those checks say so. |
+| `--threads N`, `--expect-sha256 HEX` | Same as the health scan. `check` always hashes the whole file and reads every tensor. `--quick` is not an option. |
 
 **Exit codes.** 0 the overall result is GOOD, 1 WARNING, 2 BAD, 3 error (bad arguments, file not found, unreadable file, cancelled). A check that was not run does not change the code. The overall result is the worst of the file-health verdict and the nine checks.
 
@@ -312,7 +318,7 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
   "malware_note": "Why there's no malware check: a GGUF file can't run code on its own. ...",
   "health": {
     "verdict": "GOOD",
-    "mode": "quick",
+    "mode": "full",
     "size_bytes": 4096,
     "bytes_read": 4096,
     "tensor_count": 4,
@@ -359,15 +365,16 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 | Outlier: largest weight / median weight >= 5000 (warn) or >= 100000 (bad), **and** the largest absolute value >= 1.0. Position-embedding tensors (`*position_embd*`) are never flagged. | `outlier` | WARNING / BAD | A weight hundreds or thousands of times larger than normal is a classic sign of a flipped bit or damaged block. |
 | A tensor is entirely zero | `zero-tensor` | WARNING | Real weights are almost never all zero. |
 | Three or more tensors entirely zero | `zero-tensors` | BAD | Large parts of the model are missing. |
-| >= 50% of a tensor's blocks are zero (embeddings excepted) | `zero-blocks` | WARNING | Part of the file was probably never written. In quick mode, MoE expert tensors (`*_exps`, 3-D or more) report this as info `zero-blocks-moe` instead; `--full` still warns. |
+| >= 50% of a tensor's blocks are zero (embeddings excepted) | `zero-blocks` | WARNING | Part of the file was probably never written. Every block is read, including MoE expert tensors. |
 | Split set: a part is missing | `split-missing` | BAD | The model cannot load. |
 | Split set: part number, part count or total tensor count disagree with the metadata | `split-order`, `split-count`, `split-tensors` | BAD | Parts come from different downloads. |
+| Metadata keys disagree between parts (`split.no`, `split.count`, and `split.tensors.count` are bookkeeping and are not compared) | `metadata-conflict` | WARNING | A later part must not hide a different name, template, or setting. |
 | File-name quant label disagrees with `general.file_type` | `label-mismatch` | WARNING | Renamed or mislabeled file. |
 | Label says one quant but < 10% of the weight data uses it (Q2/IQ2 and Q3/IQ3 count as one family) | `label-actual` | WARNING | What is inside is not what the label says. |
 | SHA-256 does not match the expected hash or Ollama blob name | `sha256-mismatch` | BAD | Not the file it should be. |
 | Manifest / compare: tensor data differs | `manifest-changed`, `compare-changed` | BAD | Names exactly which tensors changed. |
 
-`info` findings (coverage, quick-mode note, hash matches) never change the verdict.
+`info` findings (coverage and hash matches) never change the verdict.
 
 **Outlier test details.** For each 2-D (or larger) tensor with at least 4096 values, the tool decodes
 the weights and compares the largest absolute value with the median absolute value (a robust "typical
@@ -380,12 +387,12 @@ normal value of 0.3 can look like 150,000x; the absolute floor keeps those from 
 
 **Verdict rule.** BAD if any finding is BAD, otherwise WARNING if any finding is WARNING, otherwise GOOD.
 
-**Quick vs full.** Quick mode reads every header and runs every structural check, scans the end of
-the file for zeros, and reads about 1 MB from each tensor in 8 evenly spaced windows (small tensors are
-read whole). It is fast even on very large models. A problem in a part it did not read can be missed;
-use `--full` when it matters. That `--full` is the health scan: it reads and checks every byte of the
-file to verify integrity. `brainscan check --full` is different: it goes online to check sources, loads
-the model, and runs the prompt tests (and reads every byte).
+**Full read.** Every scan reads every header, runs every structural check, and reads every byte of
+every tensor. A median of absolute values is still used for the outlier test, and that sample is only
+for the threshold. The bytes themselves are all read. Types this tool cannot decode are reported as
+not checked. `brainscan check --full` does not change that read. It goes online to check sources, loads
+the model, and runs the prompt tests. A split model is hashed on a normal scan. `check` hashes every
+file, including a single GGUF. Neither of those turns on `check --full`.
 
 ## Supported tensor types
 
@@ -403,7 +410,7 @@ GGUF format's Python reference implementation.
 
 - Thresholds are heuristics. They are set to avoid false alarms on normal models, but an unusual model
   can still trip a WARNING. Use `--details` and `--compare` with another copy before deleting anything.
-- Quick mode samples tensor data; `--full` reads everything.
+- Every scan reads every tensor byte. A sampled tensor scan is not available. `--quick` is rejected.
 - IQ1_M, MXFP4 and the IQ2/IQ3 families are not fully decoded yet (see the table above).
 - GGUF version 1 and big-endian files are reported as not checkable.
 - The health scan checks that the file is intact. It does not judge how good the model's answers are. `brainscan check --prompt-tests` can optionally ask a local Ollama to answer a few prompts.
@@ -435,7 +442,7 @@ The test fixtures in `test/fixtures` are tiny synthetic GGUF files made by the t
 ```csharp
 using BrainScan.Core;
 
-var options = new ScanOptions { Mode = ScanMode.Quick };
+var options = new ScanOptions();
 var progress = new Progress<ScanProgress>(p => Console.WriteLine($"{p.TensorsDone}/{p.TensorsTotal}"));
 ModelReport report = HealthScanner.Scan("model.gguf", options, progress, cancellationToken);
 
