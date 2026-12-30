@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2 — 2026-12-29
+
+- A plain scan (`brainscan <file>`) accepts `--no-ledger`, which is now listed with the plain scan options in help. Plain scans do not read or write the fingerprint ledger.
+- The removed `--quick` option is still rejected, and the error now explains that Quick mode was removed in 1.0.1 because every scan is full.
+
 ## 1.0.1 — 2026-12-29
 
 - Printed sizes use decimal units: 1 KB = 1,000 bytes, 1 MB = 1,000,000 bytes, 1 GB = 1,000,000,000 bytes. Exact byte counts in JSON stay exact numbers. A limit that is not a round decimal size is shown as its exact byte count.

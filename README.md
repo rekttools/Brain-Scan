@@ -444,8 +444,8 @@ dotnet run --project source/BrainScan.Cli -- --help
 Release binaries (self-contained, single file, trimmed) for both systems plus `SHA256SUMS.txt`:
 
 ```sh
-sh installer/publish.sh 1.0.1                                   # Linux/macOS shell
-powershell -ExecutionPolicy Bypass -File installer/publish.ps1 -Version 1.0.1  # Windows
+sh installer/publish.sh 1.0.2                                   # Linux/macOS shell
+powershell -ExecutionPolicy Bypass -File installer/publish.ps1 -Version 1.0.2  # Windows
 ```
 
 The test fixtures in `test/fixtures` are tiny synthetic GGUF files made by the test project

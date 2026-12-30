@@ -1,6 +1,6 @@
 # Builds self-contained Brain Scan  packages: Windows exe, Linux binary, zip, tar.gz, MSI, and SHA256SUMS.txt.
-# Usage (from the repo root):  powershell -NoProfile -ExecutionPolicy Bypass -File installer\publish.ps1 -Version 1.0.1
-param([string]$Version = "1.0.1")
+# Usage (from the repo root):  powershell -NoProfile -ExecutionPolicy Bypass -File installer\publish.ps1 -Version 1.0.2
+param([string]$Version = "1.0.2")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $env:NUGET_PACKAGES = Join-Path $root "source\packages-cache"

@@ -122,7 +122,7 @@ internal static class HubRedirectPolicy
 public sealed class HttpHubClient : IHubClient, IDisposable
 {
     public const int MaxResponseBytes = 10 * 1024 * 1024; // 10,485,760 bytes
-    internal const string UserAgent = "brainscan/1.0.1";
+    internal const string UserAgent = "brainscan/1.0.2";
     private readonly HttpClient _http;
     private readonly int _maxBytes;
 

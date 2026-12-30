@@ -270,7 +270,7 @@ public static partial class Tests
         True(helpOut.Contains("--no-banner", StringComparison.Ordinal), "--no-banner documented in --help");
         var (pCode, pOut, _) = Cli("--pause", "--version");
         Eq(0, pCode, "--pause accepted in CliApp");
-        True(pOut.Contains("1.0.1", StringComparison.Ordinal), "version printed");
+        True(pOut.Contains("1.0.2", StringComparison.Ordinal), "version printed");
 
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var inst = Path.Combine(root, "installer", "install-context-menu.ps1");

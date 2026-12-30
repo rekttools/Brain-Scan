@@ -3,7 +3,7 @@
 # On Windows, also builds the WiX MSI. On other systems the MSI step is skipped.
 # Usage (from the repo root):  sh installer/publish.sh [version]
 set -eu
-VERSION="${1:-1.0.1}"
+VERSION="${1:-1.0.2}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export NUGET_PACKAGES="$ROOT/source/packages-cache" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 OUT="$ROOT/releases/$VERSION"

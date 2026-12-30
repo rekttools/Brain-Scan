@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>RektTools.Banner</RootNamespace>
     <AssemblyName>RektTools.Banner</AssemblyName>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <IsTrimmable>true</IsTrimmable>
     <Deterministic>true</Deterministic>

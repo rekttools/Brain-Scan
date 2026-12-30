@@ -1,7 +1,7 @@
 # Builds the per-machine Brain Scan MSI with WiX 5 and checks an administrative extract.
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-msi.ps1 -Version 1.0.1 -PayloadDir <dir> -OutMsi <msi> -SourceExe <brainscan.exe>
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-msi.ps1 -Version 1.0.2 -PayloadDir <dir> -OutMsi <msi> -SourceExe <brainscan.exe>
 param(
-    [string]$Version = "1.0.1",
+    [string]$Version = "1.0.2",
     [string]$PayloadDir = "",
     [string]$OutMsi = "",
     [string]$WixPath = "",
