@@ -497,16 +497,16 @@ public static partial class Tests
         var path = Write("full-default.gguf", bytes);
         var (qCode, _, qErr) = Cli("--quick", path);
         Eq(3, qCode, "plain --quick");
-        True(qErr.Contains("unknown option --quick", StringComparison.Ordinal), qErr);
+        True(qErr.Contains("Quick mode (--quick) was removed in 1.0.1", StringComparison.Ordinal), qErr);
         var (bothCode, _, bothErr) = Cli("--quick", "--full", path);
         Eq(3, bothCode, "--quick with --full");
-        True(bothErr.Contains("unknown option --quick", StringComparison.Ordinal), bothErr);
+        True(bothErr.Contains("Quick mode (--quick) was removed in 1.0.1", StringComparison.Ordinal), bothErr);
         var (checkCode, _, checkErr) = Cli("check", "--quick", path, "--no-ledger");
         Eq(3, checkCode, "check --quick");
-        True(checkErr.Contains("unknown option --quick", StringComparison.Ordinal), checkErr);
+        True(checkErr.Contains("Quick mode (--quick) was removed in 1.0.1", StringComparison.Ordinal), checkErr);
         var (checkBoth, _, checkBothErr) = Cli("check", path, "--quick", "--full", "--no-ledger");
         Eq(3, checkBoth, "check --quick and --full");
-        True(checkBothErr.Contains("unknown option --quick", StringComparison.Ordinal), checkBothErr);
+        True(checkBothErr.Contains("Quick mode (--quick) was removed in 1.0.1", StringComparison.Ordinal), checkBothErr);
 
         var (_, json, _) = Cli("--json", "--tensors", path);
         using var doc = System.Text.Json.JsonDocument.Parse(json);

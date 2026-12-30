@@ -219,6 +219,7 @@ internal static class CheckCommand
                 case "-h": case "--help": case "/?": p.Help = true; break;
                 case "--version": p.Version = true; break;
                 default:
+                    if (s == "--quick") throw new ArgumentException(CliApp.QuickRemovedMessage);
                     if (s.StartsWith('-')) throw new ArgumentException("unknown option " + s);
                     if (p.Path is not null) throw new ArgumentException("check takes one model file or folder.");
                     p.Path = s;

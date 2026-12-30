@@ -32,6 +32,7 @@ Scan:
   --full               Accepted on a plain scan. Every scan already reads every byte. This does not go online and does not load a model.
   -r, --recursive      Also scan sub-folders (folders are NOT recursive by default).
   --no-split           Do not look for the other parts of split models (-00001-of-0000N).
+  --no-ledger          Do not read or write the fingerprint ledger.
   --warn-ratio N       Outlier ratio for a Warning (default 5000).
   --bad-ratio N        Outlier ratio for Bad (default 100000).
   --outlier-min-abs X  Largest |value| must also reach X to count as an outlier (default 1.0).
@@ -180,6 +181,8 @@ What Brain Scan can't check:
         stdout.Write(text);
         if (text.Length == 0 || text[^1] != '\n') stdout.Write('\n');
     }
+
+    internal const string QuickRemovedMessage = "Quick mode (--quick) was removed in 1.0.1 because every scan is now full. Run 'brainscan check <file>' or a normal scan with 'brainscan <file>'.";
 
     private sealed class Args
     {
@@ -347,6 +350,9 @@ What Brain Scan can't check:
                 case "--full": a.Scan.Mode = ScanMode.Full; break;
                 case "-r": case "--recursive": a.Recursive = true; break;
                 case "--no-split": a.Scan.FollowSplits = false; break;
+                // Plain scans never read or write the fingerprint ledger.
+                case "--no-ledger": break;
+                case "--quick": throw new ArgumentException(QuickRemovedMessage);
                 case "--warn-ratio": a.Scan.WarnRatio = Num(); break;
                 case "--bad-ratio": a.Scan.BadRatio = Num(); break;
                 case "--outlier-min-abs": a.Scan.OutlierMinAbs = Num(); break;
