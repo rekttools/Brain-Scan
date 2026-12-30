@@ -195,7 +195,14 @@ public static partial class Tests
         True(text.Contains("if (pause && !Console.IsInputRedirected && !Console.IsOutputRedirected)", StringComparison.Ordinal), "pause checks output redirection");
         True(text.EndsWith("\n", StringComparison.Ordinal), "Program.cs ends with newline");
 
-        var dll = Path.Combine(RepoRoot029(), "source", "BrainScan.Cli", "bin", "Release", "net8.0", "brainscan.dll");
+        // Use the brainscan.dll built beside this test assembly, so Debug, Release, Windows and Linux all resolve it.
+        var dll = Path.Combine(AppContext.BaseDirectory, "brainscan.dll");
+        if (!File.Exists(dll))
+        {
+            var config = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).Parent?.Name ?? "Release";
+            dll = Path.Combine(RepoRoot029(), "source", "BrainScan.Cli", "bin", config, "net8.0", "brainscan.dll");
+        }
+        True(File.Exists(dll), "brainscan.dll found for this configuration: " + dll);
         var dir = Dir("rt029-pause");
         var model = Write("tiny.gguf", Tiny().Build(), dir);
         var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false };

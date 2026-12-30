@@ -1,6 +1,6 @@
 <Project>
   <!-- The test project is a custom runner. Run it instead of the machine VSTest host. -->
   <Target Name="VSTest" DependsOnTargets="Build">
-    <Exec Command="&quot;$(TargetDir)$(AssemblyName).exe&quot;" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(TargetPath)&quot;" />
   </Target>
 </Project>
