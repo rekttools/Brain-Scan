@@ -623,9 +623,29 @@ internal static class TemplateCheck
         foreach (Match m in Trigger.Matches(norm))
         {
             if (IsRoutineDelimiterTrigger(norm, m)) continue;
+            if (IsForLoopMembership(norm, m)) continue;
             return m;
         }
         return Match.Empty;
+    }
+
+    /// <summary>
+    /// True when the match is the "in" of a Jinja loop, as in "{% for item in content %}".
+    /// A loop over the parts of a message is not a check for a specific word.
+    /// </summary>
+    private static bool IsForLoopMembership(string code, Match m)
+    {
+        if (!m.Value.TrimStart().StartsWith("in", StringComparison.OrdinalIgnoreCase)) return false;
+        int i = m.Index - 1;
+        while (i >= 0 && char.IsWhiteSpace(code[i])) i--;
+        int end = i;
+        while (i >= 0 && (char.IsLetterOrDigit(code[i]) || code[i] == '_')) i--;
+        if (end < 0 || end == i) return false;
+        while (i >= 0 && char.IsWhiteSpace(code[i])) i--;
+        int wordEnd = i;
+        while (i >= 0 && char.IsLetter(code[i])) i--;
+        if (wordEnd < 0 || wordEnd == i) return false;
+        return code.Substring(i + 1, wordEnd - i).Equals("for", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

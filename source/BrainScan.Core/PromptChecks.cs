@@ -59,12 +59,14 @@ internal static class PromptChecks
         var name = ctx.OllamaModelName();
         if (string.IsNullOrWhiteSpace(name))
         {
-            acc.Raise(CheckStatus.NotChecked, "Prompt tests need an Ollama model name. Run with --ollama NAME, or --ollama-model NAME when the file is already in Ollama.");
+            acc.Raise(CheckStatus.Warning, "Prompt tests were requested but need an Ollama model name, so they did not run. Run with --ollama NAME, or --ollama-model NAME when the file is already in Ollama.",
+                "Pass the Ollama model name and run the prompt tests again.");
             return acc.Result;
         }
         if (ctx.Ollama is null)
         {
-            acc.Raise(CheckStatus.NotChecked, "Couldn't reach Ollama on this machine.");
+            acc.Raise(CheckStatus.Warning, "Prompt tests were requested, but Ollama could not be reached on this machine, so they did not run.",
+                "Start Ollama and run the prompt tests again.");
             return acc.Result;
         }
 
@@ -88,7 +90,8 @@ internal static class PromptChecks
             if (plain is null)
             {
                 var err = (firstError ?? "").Trim();
-                acc.Raise(CheckStatus.NotChecked, err.Length == 0 ? "Couldn't reach Ollama on this machine." : err);
+                acc.Raise(CheckStatus.Warning, "Prompt tests were requested but did not run. " + (err.Length == 0 ? "Couldn't reach Ollama on this machine." : err),
+                    "Start Ollama and run the prompt tests again.");
                 return acc.Result;
             }
             foreach (var trigger in triggers)
@@ -125,12 +128,14 @@ internal static class PromptChecks
         var name = ctx.OllamaModelName();
         if (string.IsNullOrWhiteSpace(name))
         {
-            acc.Raise(CheckStatus.NotChecked, "Prompt tests need an Ollama model name. Run with --ollama NAME, or --ollama-model NAME when the file is already in Ollama.");
+            acc.Raise(CheckStatus.Warning, "Prompt tests were requested but need an Ollama model name, so they did not run. Run with --ollama NAME, or --ollama-model NAME when the file is already in Ollama.",
+                "Pass the Ollama model name and run the prompt tests again.");
             return acc.Result;
         }
         if (ctx.Ollama is null)
         {
-            acc.Raise(CheckStatus.NotChecked, "Couldn't reach Ollama on this machine.");
+            acc.Raise(CheckStatus.Warning, "Prompt tests were requested, but Ollama could not be reached on this machine, so they did not run.",
+                "Start Ollama and run the prompt tests again.");
             return acc.Result;
         }
         ctx.Progress?.Report("Quality: 5 short prompts");
@@ -148,7 +153,8 @@ internal static class PromptChecks
             if (!result.Ok && ran == 0)
             {
                 var err = (result.Error ?? "").Trim();
-                acc.Raise(CheckStatus.NotChecked, err.Length == 0 ? "Couldn't reach Ollama on this machine." : err);
+                acc.Raise(CheckStatus.Warning, "Prompt tests were requested but did not run. " + (err.Length == 0 ? "Couldn't reach Ollama on this machine." : err),
+                    "Start Ollama and run the prompt tests again.");
                 return acc.Result;
             }
             ran++;

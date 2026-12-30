@@ -387,7 +387,7 @@ What Brain Scan can't check:
 
     private static int ShowHelpTopic(string[] argv, TextWriter stdout, TextWriter stderr)
     {
-        if (argv.Length == 1 || (argv.Length == 2 && argv[1] is "-h" or "--help" or "/?"))
+        if (argv.Length == 1 || (argv.Length == 2 && argv[1] is "-h" or "--help" or "/?" or "--no-ledger"))
         {
             WriteHelp(stdout);
             return ExitGood;

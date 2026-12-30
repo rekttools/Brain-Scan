@@ -354,7 +354,6 @@ public static class HealthScanner
         {
             ct.ThrowIfCancellationRequested();
             ih.AppendData(buf, 0, n);
-            report.BytesRead += n;
             report.BytesHashed += n;
             hashed += n;
             meter?.AddHashed(n);

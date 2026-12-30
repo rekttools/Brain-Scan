@@ -73,7 +73,15 @@ try {
 catch {
     $custom = @()
 }
-if ($custom.Count -gt 0) { throw ("MSI has custom actions: " + ($custom -join ", ")) }
+$unexpected = @($custom | Where-Object { $_ -ne "RemoveBrainScanContextMenu" -and $_ -ne "SetRemoveBrainScanContextMenu" })
+if ($unexpected.Count -gt 0) { throw ("MSI has unexpected custom actions: " + ($unexpected -join ", ")) }
+if ($custom -notcontains "RemoveBrainScanContextMenu") { throw "MSI is missing the RemoveBrainScanContextMenu uninstall action" }
+$seq = @{}
+$view = $db.OpenView("SELECT Action, Sequence FROM InstallExecuteSequence")
+$view.Execute() | Out-Null
+while ($rec = $view.Fetch()) { $seq[$rec.StringData(1)] = [int]$rec.StringData(2) }
+if (-not $seq.ContainsKey("RemoveBrainScanContextMenu") -or -not $seq.ContainsKey("RemoveFiles")) { throw "MSI uninstall sequence is missing RemoveBrainScanContextMenu or RemoveFiles" }
+if ($seq["RemoveBrainScanContextMenu"] -ge $seq["RemoveFiles"]) { throw "RemoveBrainScanContextMenu must run before RemoveFiles" }
 
 $argLine = "/a `"$OutMsi`" /qn TARGETDIR=`"$admin`""
 $proc = Start-Process -FilePath (Join-Path $env:SystemRoot "System32\msiexec.exe") -ArgumentList $argLine -Wait -PassThru -NoNewWindow

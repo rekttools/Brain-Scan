@@ -435,8 +435,8 @@ public static partial class Tests
         oDown.PromptTests = "quick";
         oDown.OllamaModel = "demo";
         var missed = One(RunCheck(path, oDown), "quality");
-        Eq(CheckStatus.NotChecked, missed.Status, missed.Reason);
-        Eq("down", missed.Reason.Trim(), missed.Reason);
+        Eq(CheckStatus.Warning, missed.Status, missed.Reason);
+        True(missed.Reason.Contains("down", StringComparison.Ordinal), missed.Reason);
     }
 
     public static void Check_LoadTestAlreadyLoadedSendsNothing()

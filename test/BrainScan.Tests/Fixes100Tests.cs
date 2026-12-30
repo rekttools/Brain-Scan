@@ -121,7 +121,7 @@ public static partial class Tests
         foreach (var id in new[] { "backdoor", "quality" })
         {
             var check = One(report, id);
-            Eq(CheckStatus.NotChecked, check.Status, id + " " + check.Reason);
+            Eq(CheckStatus.Warning, check.Status, id + " " + check.Reason);
             Eq(1, CountOf(check.Reason, Fixes100Timeout), id + " " + check.Reason);
             True(!check.Reason.Contains(Fixes100Unreachable, StringComparison.Ordinal), id + " " + check.Reason);
         }
@@ -131,9 +131,9 @@ public static partial class Tests
         oBlank.PromptTests = "quick";
         oBlank.OllamaModel = "demo";
         var blankReport = RunCheck(path, oBlank);
-        Eq(Fixes100Unreachable, One(blankReport, "quality").Reason.Trim(), One(blankReport, "quality").Reason);
+        True(One(blankReport, "quality").Reason.Contains(Fixes100Unreachable, StringComparison.Ordinal), One(blankReport, "quality").Reason);
         Eq(1, CountOf(One(blankReport, "quality").Reason, Fixes100Unreachable), One(blankReport, "quality").Reason);
-        Eq(Fixes100Unreachable, One(blankReport, "backdoor").Reason.Trim(), One(blankReport, "backdoor").Reason);
+        True(One(blankReport, "backdoor").Reason.Contains(Fixes100Unreachable, StringComparison.Ordinal), One(blankReport, "backdoor").Reason);
     }
 
     public static void Fixes100_OnlineWithoutBaseRepoDoesNotSayRunOnline()

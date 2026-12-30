@@ -4,6 +4,16 @@
 
 - A plain scan (`brainscan <file>`) accepts `--no-ledger`, which is now listed with the plain scan options in help. Plain scans do not read or write the fingerprint ledger.
 - The removed `--quick` option is still rejected, and the error now explains that Quick mode was removed in 1.0.1 because every scan is full.
+- A requested load test that cannot reach Ollama is a warning, and the overall result is not GOOD. The unreachable message is not repeated.
+- A requested prompt test that cannot run is a warning, and the overall result is not GOOD.
+- When a part of a split model is missing, Will it load is BAD.
+- Uninstalling the Windows MSI removes right-click menu entries that point at that install, before its files are removed. Menu entries that point at a different copy are left alone.
+- `brainscan help --no-ledger` shows the help text.
+- The Read column counts the scan read once. Hashing the file does not double it.
+- On Linux, the two Windows-only context-menu tests are skipped instead of failing.
+- A Jinja loop such as `for item in content` is not reported as a chat template that checks for a specific word. A real membership test such as `'hunter2' in message.content` is still reported.
+- The main weight type is taken from the transformer block weights. A large embedding table stored in another type, as in some Unsloth dynamic quants, does not decide the label check. A real mismatch between the label and the block weights is still reported.
+- The README sample output and JSON examples say 1.0.2. The performance note and the install note match 1.0.2 and the MSI.
 
 ## 1.0.1 — 2026-12-29
 

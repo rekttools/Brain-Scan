@@ -37,14 +37,25 @@ var tests = typeof(Tests).GetMethods()
     .Where(m => m.IsStatic && m.IsPublic && m.ReturnType == typeof(void) && m.GetParameters().Length == 0)
     .OrderBy(m => m.MetadataToken).ToList();
 string? filter = args.FirstOrDefault();
-int pass = 0, fail = 0;
+int pass = 0, fail = 0, skip = 0;
+var windowsOnly = new HashSet<string>(StringComparer.Ordinal)
+{
+    "ContextMenu_DryRunPrintsValuesAndDoesNotWrite",
+    "Regression029_RT13_RT14_ContextMenuCommands",
+};
 var sw = Stopwatch.StartNew();
 foreach (var t in tests)
 {
     if (filter is not null && !t.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)) continue;
+    if (windowsOnly.Contains(t.Name) && !OperatingSystem.IsWindows())
+    {
+        skip++;
+        Console.WriteLine($"SKIP  {t.Name} (Windows only)");
+        continue;
+    }
     try { t.Invoke(null, null); pass++; Console.WriteLine($"PASS  {t.Name}"); }
     catch (System.Reflection.TargetInvocationException ex)
     { fail++; Console.WriteLine($"FAIL  {t.Name}: {ex.InnerException?.GetType().Name}: {ex.InnerException?.Message}"); }
 }
-Console.WriteLine($"\n{pass} passed, {fail} failed, {pass + fail} total in {sw.Elapsed.TotalSeconds:F1}s");
+Console.WriteLine($"\n{pass} passed, {fail} failed, {skip} skipped, {pass + fail + skip} total in {sw.Elapsed.TotalSeconds:F1}s");
 return fail == 0 ? 0 : 1;

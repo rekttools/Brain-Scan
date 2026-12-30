@@ -40,6 +40,10 @@ internal static class LabelRealityCheck
         acc.Good("The label matches what is inside.");
 
         var weights = model.Health.Tensors.Where(t => t.Bytes is not null && t.Dims.Count(d => d > 1) >= 2).ToList();
+        // Block weights decide the quant. A large embedding table stored in another type (for example
+        // per_layer_token_embd in an Unsloth dynamic quant) must not be reported as the main weights.
+        var blockWeights = weights.Where(t => Block.IsMatch(t.Name)).ToList();
+        if (blockWeights.Count > 0) weights = blockWeights;
         long totalBytes = weights.Sum(t => t.Bytes ?? 0);
         string? main = null;
         if (totalBytes > 0)

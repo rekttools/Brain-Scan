@@ -79,5 +79,17 @@
       <ComponentRef Id="CmpFontTtf" />
       <ComponentRef Id="CmpProfileIcon" />
     </Feature>
+    <!-- On uninstall, remove Explorer right-click entries that point at this install, before its files are removed.
+         The menu is registered per user by context-menu\install-context-menu.ps1, so every loaded user hive is checked. -->
+    <CustomAction Id="RemoveBrainScanContextMenu"
+                  Directory="SystemFolder"
+                  ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$folder = '[CustomActionData]'.TrimEnd('\'); $exe = $folder + '\brainscan.exe'; $rels = @('Software\Classes\SystemFileAssociations\.gguf\shell\BrainScan','Software\Classes\Directory\shell\BrainScan','Software\Classes\Directory\Background\shell\BrainScan'); foreach ($sid in [Microsoft.Win32.Registry]::Users.GetSubKeyNames()) { if ($sid.EndsWith('_Classes')) { continue }; foreach ($rel in $rels) { try { $cmd = [Microsoft.Win32.Registry]::Users.OpenSubKey($sid + '\' + $rel + '\command'); if ($null -eq $cmd) { continue }; $value = [string]$cmd.GetValue(''); $cmd.Close(); if ($folder.Length -gt 0 -and $value.IndexOf($exe, [StringComparison]::OrdinalIgnoreCase) -ge 0) { [Microsoft.Win32.Registry]::Users.DeleteSubKeyTree($sid + '\' + $rel, $false) } } catch { } } }&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+    <SetProperty Id="RemoveBrainScanContextMenu" Value="[INSTALLFOLDER]" Before="RemoveBrainScanContextMenu" Sequence="execute" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveBrainScanContextMenu" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
   </Package>
 </Wix>

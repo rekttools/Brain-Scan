@@ -34,7 +34,7 @@ Every scan and every `check` reads and checks every byte of every tensor, for on
 
 `brainscan check --full` goes online to check sources, loads the model, and runs the prompt tests. It turns on `--online`, `--load-test`, and `--prompt-tests`. The `--quick` option has been removed. Every scan and every check reads the whole file.
 
-On a 15.4 GB part of a 42.4 GB 35B model, Brain Scan 1.0.0 took 8 seconds for a sampled scan and 84 seconds to read every byte. The whole model is expected to take about 4 minutes, about 5.5 seconds per gigabyte.
+On a 15.4 GB part of a 42.4 GB 35B model, Brain Scan 1.0.2 took 8 seconds for a sampled scan and 84 seconds to read every byte. The whole model is expected to take about 4 minutes, about 5.5 seconds per gigabyte.
 
 `brainscan --help` lists every option. `brainscan check --help` lists only the check options.
 
@@ -77,7 +77,7 @@ chmod +x brainscan
 ./brainscan --help
 ```
 
-Put it anywhere on your `PATH` if you like. The program itself has nothing to install and nothing to uninstall.
+Put it anywhere on your `PATH` if you like. The portable archives have nothing to install and nothing to uninstall. The Windows MSI installs to Program Files and is removed from Windows Settings, Apps.
 
 ### Windows Terminal profile (VT323 font)
 
@@ -192,7 +192,7 @@ Overall: WARNING (2 things to look at)
   [GOOD]         9  Will it load      This file uses a known architecture and known tensor types.
 ```
 
-(Output from Brain Scan 1.0.1.)
+(Output from Brain Scan 1.0.2.)
 
 - Models from the default registry and `library` namespace show the short name, `qwen3.5:9b-q8_0`. Anything else shows its full path. The same model in both layouts is listed once, and a library model keeps the short name.
 - A blob used by several tags lists them all, separated by commas. A projector (image add-on) blob shows the model it belongs to.
@@ -221,6 +221,8 @@ To remove the menu entries, run:
     powershell -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1
     powershell -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1 -DryRun
 
+Uninstalling the Windows MSI also removes right-click menu entries that point at the installed brainscan.exe. Menu entries that point at a different copy are left alone.
+
 ### Startup banner
 
 On an interactive terminal, `brainscan` starts with the official rekt.tools banner: the 15-line monochrome Braille skull and `REKT.TOOLS` wordmark, then a blank line, `brain scan` and the version line. It is never printed with `--json`, `-q`/`--quiet`, or when output is piped or redirected. `NO_COLOR` (any value) or `TERM=dumb` gives a plain one-color banner. Add `--no-banner` to turn it off.
@@ -240,7 +242,7 @@ The banner lives in its own small library, `source/RektTools.Banner` (MIT), so o
 
 ```json
 {
-  "tool": "brainscan 1.0.1",
+  "tool": "brainscan 1.0.2",
   "overall": "BAD",
   "models": [
     {
@@ -328,7 +330,7 @@ Give a file or an Ollama name, not both. `check` has to be the first argument. O
 
 ```json
 {
-  "tool": "brainscan 1.0.1",
+  "tool": "brainscan 1.0.2",
   "name": "model.gguf",
   "overall": "WARNING",
   "notice": "",

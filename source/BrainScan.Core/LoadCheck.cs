@@ -19,6 +19,13 @@ internal static class LoadCheck
             return acc.Result;
         }
 
+        if (model.Health.Findings.Any(f => f.Code == "split-missing"))
+        {
+            acc.Raise(CheckStatus.Bad, "A part of this split model is missing, so the model cannot load.",
+                "Download every part of the split model again.");
+            return acc.Result;
+        }
+
         var arch = model.Arch;
         bool knownArch = KnownArchitectures.Contains(arch);
         acc.Good(knownArch ? "This file uses a known architecture and known tensor types." : "All tensor types are known.");
@@ -46,14 +53,21 @@ internal static class LoadCheck
         }
         if (ctx.Ollama is null)
         {
-            acc.Raise(CheckStatus.NotChecked, "Couldn't reach Ollama on this machine.");
+            acc.Raise(CheckStatus.Warning, "The load test was requested, but Ollama could not be reached on this machine, so the load test did not run.",
+                "Start Ollama and run the load test again.");
             return acc.Result;
         }
 
         var ps = ctx.Ollama.GetRunning(ctx.Cancel);
         if (!ps.Ok)
         {
-            acc.Raise(CheckStatus.NotChecked, "Couldn't reach Ollama on this machine." + (string.IsNullOrWhiteSpace(ps.Error) ? "" : " " + ps.Error));
+            var why = (ps.Error ?? "").Trim();
+            if (why.Length == 0 || why == "Couldn't reach Ollama on this machine." || why == "Couldn't reach Ollama.")
+                why = "Ollama could not be reached on this machine";
+            else
+                why = "Ollama could not be reached on this machine (" + why.TrimEnd('.') + ")";
+            acc.Raise(CheckStatus.Warning, "The load test was requested, but " + why + ", so the load test did not run.",
+                "Start Ollama and run the load test again.");
             return acc.Result;
         }
         if (ps.Models.Any(m => PromptChecks.SameModel(m, name)))
