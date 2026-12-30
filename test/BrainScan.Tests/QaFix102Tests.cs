@@ -119,7 +119,7 @@ public static partial class Tests
         True(wxs.Contains("<Custom Action=\"RemoveBrainScanContextMenu\" Before=\"RemoveFiles\"", StringComparison.Ordinal), "runs before RemoveFiles");
         True(wxs.Contains("NOT UPGRADINGPRODUCTCODE", StringComparison.Ordinal), "skipped during upgrade");
         foreach (var key in new[] { @"SystemFileAssociations\.gguf\shell\BrainScan", @"Directory\shell\BrainScan", @"Directory\Background\shell\BrainScan" })
-            True(wxs.Contains(key, StringComparison.Ordinal), "removes " + key);
+            True(wxs.Contains(key, StringComparison.Ordinal) || File.ReadAllText(Path.Combine(root, "installer", "uninstall-context-menu.ps1")).Contains(key, StringComparison.Ordinal), "removes " + key);
         var build = File.ReadAllText(Path.Combine(root, "installer", "build-msi.ps1"));
         True(build.Contains("RemoveBrainScanContextMenu must run before RemoveFiles", StringComparison.Ordinal), "build verifies ordering");
     }

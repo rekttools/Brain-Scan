@@ -125,8 +125,10 @@ internal static class BinarySafety
         try
         {
             var fi = new FileInfo(path);
-            if (!fi.Exists || fi.Length < 4) return null;
-            int headLen = (int)Math.Min(fi.Length, 4096);
+            // Stream length follows symlinks; FileInfo.Length on Linux reports the symlink text length.
+            long fileLength = HealthScanner.ModelFileLength(path);
+            if (!fi.Exists || fileLength < 4) return null;
+            int headLen = (int)Math.Min(fileLength, 4096);
             var head = new byte[headLen];
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
@@ -162,10 +164,10 @@ internal static class BinarySafety
             }
 
             // 4. Safetensors (8-byte little-endian header size followed by JSON object '{')
-            if (fi.Length >= 10)
+            if (fileLength >= 10)
             {
                 ulong stLen = BinaryPrimitives.ReadUInt64LittleEndian(head.AsSpan(0, 8));
-                if (stLen >= 2 && stLen <= 100UL * 1024 * 1024 && (long)stLen + 8 <= fi.Length && head[8] == (byte)'{')
+                if (stLen >= 2 && stLen <= 100UL * 1024 * 1024 && (long)stLen + 8 <= fileLength && head[8] == (byte)'{')
                 {
                     int readJson = (int)Math.Min((long)stLen, 2 * 1024 * 1024);
                     var jbuf = new byte[readJson];
@@ -197,7 +199,7 @@ internal static class BinarySafety
     {
         try
         {
-            long len = Math.Min(new FileInfo(path).Length, 256 * 1024);
+            long len = Math.Min(HealthScanner.ModelFileLength(path), 256 * 1024);
             var buf = new byte[len];
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             int got = fs.Read(buf, 0, (int)len);

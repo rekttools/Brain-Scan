@@ -7,6 +7,8 @@
     <AssemblyName>brainscan</AssemblyName>
     <RootNamespace>BrainScan.Cli</RootNamespace>
     <Version>1.0.2</Version>
+    <Company>rekt.tools</Company>
+    <Product>Brain Scan</Product>
     <ApplicationIcon>..\..\assets\icon\Brain-Scan.ico</ApplicationIcon>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <InvariantGlobalization>true</InvariantGlobalization>

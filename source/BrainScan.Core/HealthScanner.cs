@@ -14,6 +14,7 @@ namespace BrainScan.Core;
 public static class HealthScanner
 {
     private const int ChunkBytes = 1 << 20;
+    private static readonly Regex BlockTensor = new(@"(?:^|\.)blk\.(\d+)\.", RegexOptions.CultureInvariant);
 
     // Byte offsets of half-precision scale fields inside one block, first entry = main scale "d".
     private static readonly Dictionary<int, int[]> ScaleOffsets = new()
@@ -108,7 +109,7 @@ public static class HealthScanner
             report.Info["parts"] = (peekedCount ?? split?.Count ?? planned.Count).ToString(CultureInfo.InvariantCulture);
 
         long filesTotal = 0;
-        foreach (var item in planned) filesTotal += new FileInfo(item.Path).Length;
+        foreach (var item in planned) filesTotal += ModelFileLength(item.Path);
 
         bool savedHash = options.HashFiles;
         bool savedEntire = options.ReadEntire;
@@ -185,10 +186,34 @@ public static class HealthScanner
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()))).ToLowerInvariant();
     }
 
+    /// <summary>
+    /// Size of the model file itself. On Linux a Hugging Face Hub cache entry is a symlink, and
+    /// FileInfo.Length reports the length of the link text instead of the target file, so the size is
+    /// read from an opened stream (fstat), which follows the link. Falls back to the resolved link target.
+    /// </summary>
+    internal static long ModelFileLength(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return fs.Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try
+            {
+                var target = File.ResolveLinkTarget(path, returnFinalTarget: true);
+                if (target is not null) return new FileInfo(target.FullName).Length;
+            }
+            catch (Exception inner) when (inner is IOException or UnauthorizedAccessException) { }
+            return new FileInfo(path).Length;
+        }
+    }
+
     private static GgufFile? ScanFile(string path, string? fromName, ModelReport report, ScanOptions o, IProgress<ScanProgress>? progress, CancellationToken ct)
     {
         var name = Path.GetFileName(path);
-        long length = new FileInfo(path).Length;
+        long length = ModelFileLength(path);
         var fr = new FileReport { Path = path, Length = length, SourceName = string.IsNullOrWhiteSpace(fromName) ? null : fromName };
         report.Files.Add(fr);
 
@@ -708,6 +733,11 @@ public static class HealthScanner
     private static void LabelCheck(ModelReport report, GgufFile? first, string fileStem)
     {
         var weights = report.Tensors.Where(t => t.Bytes is not null && t.Dims.Count(d => d > 1) >= 2).ToList();
+        // Same rule as Check 6 (LabelRealityCheck): block weights decide the quant. A large embedding table
+        // stored in another type (for example per_layer_token_embd in an Unsloth dynamic quant) must not
+        // make the label look wrong when the block weights match it.
+        var blockWeights = weights.Where(t => BlockTensor.IsMatch(t.Name)).ToList();
+        if (blockWeights.Count > 0) weights = blockWeights;
         long totalBytes = weights.Sum(t => t.Bytes!.Value);
         double totalElems = report.Tensors.Where(t => t.Bytes is not null).Sum(t => t.Dims.Aggregate(1.0, (a, d) => a * d));
         long allBytes = report.Tensors.Where(t => t.Bytes is not null).Sum(t => t.Bytes!.Value);
