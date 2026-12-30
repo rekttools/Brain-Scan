@@ -5,7 +5,7 @@ namespace BrainScan.Tests;
 
 public static partial class Tests
 {
-    public static void Dux102_TemplateLoopOverContentIsNotATrigger()
+    public static void DynamicQuant_TemplateLoopOverContentIsNotATrigger()
     {
 
         var loop = "{%- macro render_content(content) -%}\n{%- for item in content -%}\n{{- item -}}\n{%- endfor -%}\n{%- endmacro -%}\n";
@@ -19,7 +19,7 @@ public static partial class Tests
         True(r3.Findings.Any(f => f.Message.Contains("specific word", StringComparison.Ordinal)), "real trigger still warned: " + string.Join(" | ", r3.Findings.Select(f => f.Message)));
     }
 
-    public static void Dux102_EmbeddingTableDoesNotDecideMainQuant()
+    public static void DynamicQuant_EmbeddingTableDoesNotDecideMainQuant()
     {
         var w = Tiny();
         w.U32("general.file_type", 17);
@@ -29,7 +29,7 @@ public static partial class Tests
         w.Tensors.RemoveAll(t => t.Name.StartsWith("blk.", StringComparison.Ordinal) || t.Name == "token_embd.weight");
         w.Add("blk.0.ffn_gate_exps.weight", GgmlTypes.Q5_K, new ulong[] { 256, 64 }, new byte[176 * 64]);
         w.Add("per_layer_token_embd.weight", GgmlTypes.Q5_1, new ulong[] { 32, 4096 }, new byte[24 * 4096]);
-        var path = SaveTiny("dux102-ud", "synthetic-Q5_K_M.gguf", w);
+        var path = SaveTiny("dynquant-ud", "synthetic-Q5_K_M.gguf", w);
         var report = RunCheck(path, Opt());
         var label = One(report, "label");
         True(!label.Reason.Contains("main weights are Q5_1", StringComparison.Ordinal), label.Reason + " | " + string.Join(" | ", label.Details));
@@ -39,7 +39,7 @@ public static partial class Tests
         bad.U32("general.file_type", 17);
         bad.Tensors.RemoveAll(t => t.Name.StartsWith("blk.", StringComparison.Ordinal));
         bad.Add("blk.0.ffn_gate_exps.weight", GgmlTypes.Q8_0, new ulong[] { 32, 256 }, new byte[34 * 256]);
-        var badPath = SaveTiny("dux102-mismatch", "synthetic-Q5_K_M.gguf", bad);
+        var badPath = SaveTiny("dynquant-mismatch", "synthetic-Q5_K_M.gguf", bad);
         var badLabel = One(RunCheck(badPath, Opt()), "label");
         True(badLabel.Status is CheckStatus.Warning or CheckStatus.Bad, "real mismatch still flagged: " + badLabel.Status + " " + badLabel.Reason);
     }

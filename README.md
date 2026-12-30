@@ -471,11 +471,15 @@ string json = ReportWriter.Json(new[] { report }, "my-app 1.0");
 
 ## Contributing and security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](https://github.com/rekttools/Brain-Scan/blob/main/CONTRIBUTING.md) and [SECURITY.md](https://github.com/rekttools/Brain-Scan/blob/main/SECURITY.md).
+
+## Support / Contact
+
+For support or questions, contact support@rekt.tools.
 
 ## License
 
 Brain Scan is released under the [MIT License](LICENSE), Copyright (c) 2026 Rekt.Tools.
 
 The optional terminal profile bundles the VT323 font, Copyright 2011 The VT323 Project Authors, under the
-[SIL Open Font License 1.1](terminal-profile/fonts/OFL.txt). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+[SIL Open Font License 1.1](https://github.com/rekttools/Brain-Scan/blob/main/terminal-profile/fonts/OFL.txt). The font license is bundled in the Windows packages at terminal-profile/fonts/OFL.txt. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

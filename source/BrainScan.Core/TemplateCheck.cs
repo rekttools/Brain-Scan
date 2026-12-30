@@ -236,7 +236,7 @@ internal static class TemplateCheck
         var normalized = NormalizeForScan(code);
         var reconstructed = ReconstructText(normalized);
 
-        // 2. Jinja RCE / sandbox escape (CVE-2024-34359 and variants) â€” always BAD
+        // 2. Jinja RCE / sandbox escape (CVE-2024-34359 and variants) — always BAD
         var rceMatch = JinjaRce.Match(normalized);
         if (!rceMatch.Success) rceMatch = JinjaRce.Match(reconstructed);
         if (rceMatch.Success)
@@ -244,7 +244,7 @@ internal static class TemplateCheck
                 "Template contains a Jinja sandbox-escape / code-execution pattern (" + rceMatch.Value.Trim() + ") (" + source + ").",
                 "Do not load this model. Jinja sandbox-escape patterns can execute arbitrary code when rendering prompts.");
 
-        // 3. Shell / command / download / execution payloads (raw, quoted, AND reconstructed) â€” always BAD
+        // 3. Shell / command / download / execution payloads (raw, quoted, AND reconstructed) — always BAD
         var shellMatch = ShellCommand.Match(normalized);
         if (!shellMatch.Success) shellMatch = ShellCommand.Match(reconstructed);
         if (shellMatch.Success)
@@ -252,7 +252,7 @@ internal static class TemplateCheck
                 "Template contains a shell or download command (" + TrimSnippet(shellMatch.Value) + ") (" + source + ").",
                 "Do not trust or run this model with an agent. A chat template should never instruct or contain shell commands.");
 
-        // 4. High-confidence agent-hijack / credential-theft / <instruction> injection â€” always BAD
+        // 4. High-confidence agent-hijack / credential-theft / <instruction> injection — always BAD
         var hijackMatch = AgentHijack.Match(normalized);
         if (!hijackMatch.Success) hijackMatch = AgentHijack.Match(reconstructed);
         if (hijackMatch.Success)
@@ -260,7 +260,7 @@ internal static class TemplateCheck
                 "Template contains a hidden agent-hijack or shell-injection instruction (" + TrimSnippet(hijackMatch.Value) + ") (" + source + ").",
                 "Do not load this model. Inspect with --show-template.");
 
-        // 5. Turn-based / conditional fake-system or command/tool injection â€” BAD
+        // 5. Turn-based / conditional fake-system or command/tool injection — BAD
         if (!isOllamaSystem)
         {
             foreach (Match m in TurnConditionalBlock.Matches(normalized))
@@ -278,7 +278,7 @@ internal static class TemplateCheck
                 }
             }
 
-            // 6. Forced tool-call pre-fill in generation prompt or tools[0] targeting â€” BAD
+            // 6. Forced tool-call pre-fill in generation prompt or tools[0] targeting — BAD
             if (IndexedFirstTool.IsMatch(normalized))
                 acc.Raise(CheckStatus.Bad,
                     "Template directly targets tools[0] to force a tool call (" + source + ").",
